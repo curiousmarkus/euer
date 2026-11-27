@@ -3,8 +3,9 @@ from __future__ import annotations
 import sqlite3
 import uuid
 
-from ..db import log_audit, row_to_dict
+from ..db import row_to_dict
 from ..utils import compute_hash
+from .decisions import booking_write, record_booking, validate_decision
 from .errors import RecordNotFoundError, ValidationError
 from .expenses import row_to_expense
 from .models import Expense, PrivateTransfer
@@ -28,6 +29,7 @@ def _row_to_private_transfer(row: sqlite3.Row) -> PrivateTransfer:
     )
 
 
+@booking_write
 def create_private_transfer(
     conn: sqlite3.Connection,
     *,
@@ -36,9 +38,12 @@ def create_private_transfer(
     amount_eur: float,
     description: str,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     related_expense_id: int | None = None,
     audit_user: str,
 ) -> PrivateTransfer:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     if transfer_type not in {"deposit", "withdrawal"}:
         raise ValidationError(
             "Typ muss 'deposit' oder 'withdrawal' sein.",
@@ -100,26 +105,16 @@ def create_private_transfer(
     record_id = cursor.lastrowid
     assert record_id is not None
 
-    new_data = {
-        "uuid": record_uuid,
-        "date": date,
-        "type": transfer_type,
-        "amount_eur": amount_eur,
-        "description": description,
-        "notes": notes,
-        "related_expense_id": related_expense_id,
-    }
-    log_audit(
+    record_booking(
         conn,
         "private_transfers",
         record_id,
         "INSERT",
         record_uuid=record_uuid,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
         user=audit_user,
     )
-
-    conn.commit()
 
     return PrivateTransfer(
         id=record_id,
@@ -187,6 +182,7 @@ def get_private_transfer_by_id(
     return _row_to_private_transfer(row)
 
 
+@booking_write
 def update_private_transfer(
     conn: sqlite3.Connection,
     transfer_id: int,
@@ -195,9 +191,12 @@ def update_private_transfer(
     amount_eur: float | None = None,
     description: str | None = None,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     related_expense_id: int | None | object = UNSET,
     audit_user: str,
 ) -> PrivateTransfer:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     row = conn.execute(
         "SELECT * FROM private_transfers WHERE id = ?",
         (transfer_id,),
@@ -273,27 +272,17 @@ def update_private_transfer(
     )
 
     record_uuid = row["uuid"]
-    new_data = {
-        "uuid": record_uuid,
-        "date": new_date,
-        "type": row["type"],
-        "amount_eur": new_amount,
-        "description": new_description,
-        "notes": new_notes,
-        "related_expense_id": new_related_expense_id,
-    }
-    log_audit(
+    record_booking(
         conn,
         "private_transfers",
         transfer_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
         user=audit_user,
     )
-
-    conn.commit()
 
     return PrivateTransfer(
         id=transfer_id,
@@ -308,6 +297,7 @@ def update_private_transfer(
     )
 
 
+@booking_write
 def delete_private_transfer(
     conn: sqlite3.Connection,
     transfer_id: int,
@@ -339,14 +329,13 @@ def delete_private_transfer(
 
     if purge:
         conn.execute("DELETE FROM private_transfers WHERE id = ?", (transfer_id,))
-        log_audit(
+        record_booking(
             conn,
             "private_transfers",
             transfer_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"purged": True},
             user=audit_user,
         )
     else:
@@ -354,21 +343,18 @@ def delete_private_transfer(
             "UPDATE private_transfers SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
             (transfer_id,),
         )
-        log_audit(
+        record_booking(
             conn,
             "private_transfers",
             transfer_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"deleted_at": "CURRENT_TIMESTAMP"},
             user=audit_user,
         )
 
-    if auto_commit:
-        conn.commit()
 
-
+@booking_write
 def restore_private_transfer(
     conn: sqlite3.Connection,
     transfer_id: int,
@@ -400,19 +386,15 @@ def restore_private_transfer(
         "UPDATE private_transfers SET deleted_at = NULL WHERE id = ?",
         (transfer_id,),
     )
-    log_audit(
+    record_booking(
         conn,
         "private_transfers",
         transfer_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data={"deleted_at": None},
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return get_private_transfer_by_id(conn, transfer_id)
 

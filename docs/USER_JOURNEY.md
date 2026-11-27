@@ -167,6 +167,12 @@ Dossier und Belegdateien.
 > Erfasse diese Rechnung. Prüfe zuerst, ob sie schon gebucht ist. Wenn der
 > Zahlungsnachweis fehlt, halte das offen und sage mir, was du noch brauchst.
 
+Der Agent begründet die Zuordnung bei der Erfassung mit `--reasoning` und hält
+entscheidungsrelevante Annahmen mit `--assumption` fest. Bei einer späteren
+Korrektur zeigt etwa `euer explain expense 42` den ursprünglichen Nachweis.
+`euer incomplete list --missing reasoning-only` findet Fälle, bei denen allein
+die Erklärung fehlt oder aktualisiert werden muss.
+
 Der Agent prüft zuerst vorhandene und unvollständige Buchungen. Dann liest er
 Lieferant, Rechnungsdatum, eine vorhandene Rechnungsnummer, Betrag, Währung,
 Leistungsbeschreibung und Steuerangaben aus dem Beleg. Er ordnet die Kategorie zu

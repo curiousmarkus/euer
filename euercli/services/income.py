@@ -3,9 +3,10 @@ from __future__ import annotations
 import sqlite3
 import uuid
 
-from ..db import log_audit, row_to_dict
+from ..db import row_to_dict
 from ..utils import compute_hash
 from .categories import get_category_by_name, resolve_ledger_account
+from .decisions import booking_write, record_booking, validate_decision
 from .duplicates import DuplicateAction, find_all_exact_duplicates
 from .errors import RecordNotFoundError, ValidationError
 from .eur import category_key_for_name, is_small_business_subset
@@ -198,6 +199,7 @@ def _resolve_income_category(
     return category_id, resolved_category_name, resolved_ledger_account_key, resolved_category_key
 
 
+@booking_write
 def create_income(
     conn: sqlite3.Connection,
     *,
@@ -216,6 +218,8 @@ def create_income(
     receipt_name: str | None = None,
     invoice_number: str | None = None,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     vat: float | None = None,
     vat_output: float | None = None,
     vat_rate: float | None = None,
@@ -234,6 +238,7 @@ def create_income(
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
     auto_commit: bool = True,
 ) -> Income | None:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     resolved_payment_date, resolved_invoice_date = resolve_dates(
         payment_date=payment_date,
         invoice_date=invoice_date,
@@ -431,35 +436,17 @@ def create_income(
     record_id = cursor.lastrowid
     assert record_id is not None
 
-    new_data = {
-        "uuid": record_uuid,
-        "receipt_name": receipt_name,
-        "payment_date": resolved_payment_date,
-        "invoice_date": resolved_invoice_date,
-        "invoice_number": invoice_number,
-        "source": source,
-        "category_id": category_id,
-        "amount_eur": amount_eur,
-        "account": resolved_account,
-        "ledger_account": resolved_ledger_account_key,
-        "foreign_amount": foreign_amount,
-        "notes": notes,
-        "vat_output": resolved_vat_output,
-        "vat_rate": resolved_vat_rate,
-        "vat_code": resolved_vat_code,
-    }
-    log_audit(
+    record_booking(
         conn,
         "income",
         record_id,
         "INSERT",
         record_uuid=record_uuid,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
+        tax_mode=tax_mode,
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return Income(
         id=record_id,
@@ -563,6 +550,7 @@ def get_income_detail(
     return _row_to_income(row)
 
 
+@booking_write
 def update_income(
     conn: sqlite3.Connection,
     *,
@@ -581,6 +569,8 @@ def update_income(
     receipt_name: str | None = None,
     invoice_number: str | None = None,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     vat: float | None = None,
     vat_rate: float | None = None,
     vat_code: str | None = None,
@@ -592,6 +582,7 @@ def update_income(
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
     auto_commit: bool = True,
 ) -> Income:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     row = conn.execute(
         "SELECT * FROM income WHERE id = ?",
         (record_id,),
@@ -604,6 +595,46 @@ def update_income(
         )
 
     old_data = row_to_dict(row)
+
+    # Nachträge dürfen historische Buchungswerte auch bei zwischenzeitlichem Moduswechsel erhalten.
+    if (
+        (reasoning is not None or notes is not None)
+        and not tax_free
+        and all(
+            field is None
+            for field in (
+                payment_date,
+                invoice_date,
+                date,
+                source,
+                category_name,
+                ledger_account_key,
+                amount_eur,
+                account,
+                foreign_amount,
+                receipt_name,
+                invoice_number,
+                vat,
+                vat_rate,
+                vat_code,
+            )
+        )
+    ):
+        if notes is not None:
+            conn.execute("UPDATE income SET notes=? WHERE id=?", (notes, record_id))
+        record_booking(
+            conn,
+            "income",
+            record_id,
+            "UPDATE",
+            record_uuid=row["uuid"],
+            user=audit_user,
+            old_data=old_data,
+            reasoning=reasoning,
+            assumptions=assumptions,
+            tax_mode=tax_mode,
+        )
+        return get_income_detail(conn, record_id)
 
     new_receipt = receipt_name if receipt_name is not None else row["receipt_name"]
     new_invoice_number = (
@@ -875,36 +906,18 @@ def update_income(
 
     record_uuid = row["uuid"]
 
-    new_data = {
-        "uuid": record_uuid,
-        "receipt_name": new_receipt,
-        "payment_date": new_payment_date,
-        "invoice_date": new_invoice_date,
-        "invoice_number": new_invoice_number,
-        "source": new_source,
-        "category_id": category_id,
-        "amount_eur": new_amount,
-        "account": new_account,
-        "ledger_account": resolved_ledger_account_key,
-        "foreign_amount": new_foreign,
-        "notes": new_notes,
-        "vat_output": new_vat_output,
-        "vat_rate": new_vat_rate,
-        "vat_code": new_vat_code,
-    }
-    log_audit(
+    record_booking(
         conn,
         "income",
         record_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
+        tax_mode=tax_mode,
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return Income(
         id=record_id,
@@ -929,6 +942,7 @@ def update_income(
     )
 
 
+@booking_write
 def delete_income(
     conn: sqlite3.Connection,
     *,
@@ -960,14 +974,13 @@ def delete_income(
 
     if purge:
         conn.execute("DELETE FROM income WHERE id = ?", (record_id,))
-        log_audit(
+        record_booking(
             conn,
             "income",
             record_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"purged": True},
             user=audit_user,
         )
     else:
@@ -975,21 +988,18 @@ def delete_income(
             "UPDATE income SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
             (record_id,),
         )
-        log_audit(
+        record_booking(
             conn,
             "income",
             record_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"deleted_at": "CURRENT_TIMESTAMP"},
             user=audit_user,
         )
 
-    if auto_commit:
-        conn.commit()
 
-
+@booking_write
 def restore_income(
     conn: sqlite3.Connection,
     *,
@@ -1021,18 +1031,14 @@ def restore_income(
         "UPDATE income SET deleted_at = NULL WHERE id = ?",
         (record_id,),
     )
-    log_audit(
+    record_booking(
         conn,
         "income",
         record_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data={"deleted_at": None},
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return get_income_detail(conn, record_id)

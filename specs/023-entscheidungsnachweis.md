@@ -2,7 +2,7 @@
 
 ## Status
 
-Offen
+Implementiert
 
 ## Ziel und Produktentscheidung
 
@@ -194,10 +194,12 @@ benennen Ereignis und Erfassung; weitere Nachweis-IDs oder Eingabeparameter entf
   `decision_status = missing` und `decision_status_reasons = ["reasoning_missing"]`.
   Sie erfindet keine Begründungen und schreibt vorhandene Buchungswerte oder
   Audit-Ereignisse nicht um. Historische Ereignisse ohne diese Felder bleiben lesbar.
-- Neue beziehungsweise explizit geänderte Beträge werden vor Hash,
-  Steuerberechnung und Audit im Service normalisiert: Ausgaben zu
-  `-abs(amount_eur)`, Einnahmen zu `abs(amount_eur)`. Bestehende Beträge werden
-  durch Migration, Notizänderung oder Nachweisergänzung nicht umgeschrieben.
+- Beträge behalten beim Anlegen, Korrigieren und Importieren ihr fachliches
+  Vorzeichen. Insbesondere bleiben negative Einnahmekorrekturen gemäß dem
+  DATEV-Vertrag zu Spec 029 Erlösminderungen. Für Bewirtungen gilt die bestehende
+  Prüfung des negativen Zahlbetrags. Nachweisänderungen und Migration erhalten
+  Betrag und Buchungshistorie.
+
 - Soft-Delete und Purge behalten die Audit-Historie samt Nachweisfeldern. Diese
   bleiben über `record_uuid` zugeordnet. Eine historische ID-Abfrage nach Purge
   ist kein Versprechen der ersten Version.
@@ -319,24 +321,26 @@ als Folgeanpassung mit geprüft. Der Filter verändert keine Exportregeln.
 
 | Fall | Erwartetes Verhalten | Prüfebene |
 |------|----------------------|-----------|
-| Ausgabe, Einnahme, Privatvorgang mit direkten Flags | Nachweisfelder an der Buchung und vollständiger Audit-Stand atomar gespeichert, ohne Datei | Service und CLI |
-| Weder Begründung noch verfügbarer Regelverweis | Buchung möglich, in Auswertung enthalten und bei `incomplete` sichtbar | CLI und Bericht/Export |
-| Explizit leerer Text, Annahmen ohne neue Nachweisgrundlage, nicht unterstützte Nachweisobjekte oder ungültiger Import | Verständlicher Fehler ohne Teilmutation | Service und CLI |
-| Annahmen fehlen, ersetzen, erhalten oder ausdrücklich leeren | Create-/Update-Vertrag eingehalten; keine erfundenen Annahmen | Service und CLI |
-| Altdaten und Migration | Daten und Audit-Historie unverändert; Erklärungslücken ohne Ausnahme sichtbar | Migration und CLI |
-| Fachliches Update, Notizänderung, Belegwechsel | Text und Annahmen bleiben erhalten; Markierung und Ursachen in Buchung, `explain` und `incomplete` stimmen überein, auch für Privatvorgänge | Service und CLI |
-| Neuer Nachweis ohne Wertänderung | Neuer Audit-Eintrag; frühere Erklärung bleibt erhalten | Service und CLI |
-| Undo, Soft-Delete, Restore | Nachweisfelder und Status atomar restauriert, einschließlich alter Ereignisse vor der Migration; Historie bleibt erhalten | CLI |
-| Nur Datenlücke, nur Begründungslücke, beide Lücken, vollständige Buchung | Filtermatrix, überschneidungsfreie Ausgabe je Lauf, kombinierte Typ-/Jahresfilter und CSV korrekt | CLI |
-| JSONL/CSV mit und ohne Begründung, Duplikate, Dry-Run, Fehler in späterer Zeile | Nachweise konsistent; kein unbeabsichtigtes Ergänzen; vollständiger Rollback | CLI |
-| Neuer expliziter Betrag mit beiden Vorzeichen | Negatives Vorzeichen bei Ausgaben, positives bei Einnahmen in Buchung und Audit | Service, CLI und Import |
-| Nach Umsetzung von Spec 024: Regelverweis ohne Freitext | Gültiger aktueller Verweis genügt als Nachweis; ungültige Verweise erzeugen Fehler ohne Teilmutation | Paketintegration |
-| Neuer Core mit DATEV-Add-on | Neuer Schemastand lesbar; Einnahmenkonten erhalten; unbekannte Schemata weiter abgewiesen | Paketintegration |
+| Ausgabe, Einnahme, Privatvorgang mit direkten Flags | Nachweisfelder an der Buchung und vollständiger Audit-Stand atomar gespeichert, ohne Datei | `test_expense_decision_lifecycle`, `test_source_change_and_renewal_history`, `test_transfers_filter_delete_restore_and_purge` |
+| Weder Begründung noch verfügbarer Regelverweis | Buchung möglich, in Auswertung enthalten und bei `incomplete` sichtbar | `test_incomplete_filter_matrix`, `test_jsonl_and_csv_rollback_and_duplicate_validation` |
+| Explizit leerer Text, Annahmen ohne neue Nachweisgrundlage, nicht unterstützte Nachweisobjekte oder ungültiger Import | Verständlicher Fehler ohne Teilmutation | `test_invalid_updates_are_atomic`, `test_jsonl_and_csv_rollback_and_duplicate_validation` |
+| Annahmen fehlen, ersetzen, erhalten oder ausdrücklich leeren | Create-/Update-Vertrag eingehalten; keine erfundenen Annahmen | `test_source_change_and_renewal_history` |
+| Altdaten und Migration | Daten und Audit-Historie unverändert; Erklärungslücken ohne Ausnahme sichtbar | `test_migrate_and_undo_legacy_record` |
+| Fachliches Update, Notizänderung, Belegwechsel | Text und Annahmen bleiben erhalten; Markierung und Ursachen in Buchung, `explain` und `incomplete` stimmen überein, auch für Privatvorgänge | `test_source_change_and_renewal_history`, `test_linked_transfer_becomes_stale_on_purge` |
+| Neuer Nachweis ohne Wertänderung | Neuer Audit-Eintrag; frühere Erklärung bleibt erhalten | `test_source_change_and_renewal_history` |
+| Undo, Soft-Delete, Restore | Nachweisfelder und Status atomar restauriert, einschließlich alter Ereignisse vor der Migration; Historie bleibt erhalten | `test_transfers_filter_delete_restore_and_purge`, `test_migrate_and_undo_legacy_record` |
+| Nur Datenlücke, nur Begründungslücke, beide Lücken, vollständige Buchung | Filtermatrix, überschneidungsfreie Ausgabe je Lauf, kombinierte Typ-/Jahresfilter und CSV korrekt | `test_incomplete_filter_matrix`, `test_transfers_filter_delete_restore_and_purge` |
+| JSONL/CSV mit und ohne Begründung, Duplikate, Dry-Run, Fehler in späterer Zeile | Nachweise konsistent; kein unbeabsichtigtes Ergänzen; vollständiger Rollback | `test_jsonl_and_csv_rollback_and_duplicate_validation` |
+| Einnahmekorrektur und Bewirtung | Erlösminderung bleibt negativ in Buchung und Audit, positive Bewirtung wird abgewiesen | `test_source_change_and_renewal_history`, `test_annotation_preserves_historical_entertainment_values` |
+| Nach Umsetzung von Spec 024: Regelverweis ohne Freitext | Gültiger aktueller Verweis genügt als Nachweis; ungültige Verweise erzeugen Fehler ohne Teilmutation | `Folgeabnahme in Spec 024` |
+| Neuer Core mit DATEV-Add-on | Neuer Schemastand lesbar; Einnahmenkonten erhalten; unbekannte Schemata weiter abgewiesen | DATEV-Reader, Core-Vertrag und installierte Wheels über `scripts/verify_cli_paths.py` |
 
-Konkrete Testdateien und Methoden werden bei Implementierung zugeordnet. Status
-bleibt bis zum Abschluss von Code, Tests und Dokumentation `Offen`. Skill-Änderungen
-erhalten eine neue Skill-Version. Release Notes nennen Migration, Skill-Update und
-die neue Vollständigkeitsprüfung einschließlich Altdaten und Filtern.
+Die Core-Testmethoden stehen in [tests/test_decisions.py](../tests/test_decisions.py).
+Die fachliche Ablehnung positiver Bewirtungsbeträge prüft zusätzlich
+`EntertainmentTest.test_rejects_invalid_tip_and_small_business_vat`.
+Der DATEV-Vertrag für negative Einnahmekorrekturen und die Kontenzuordnung wird
+mit `CoreContractTest.test_core_generated_income_with_payment_accounts` geprüft.
+Die gemeinsame Veröffentlichung wird separat abgenommen.
 
 Spätere Integrationen:
 

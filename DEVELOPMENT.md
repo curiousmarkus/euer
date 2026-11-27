@@ -154,7 +154,9 @@ damit Erweiterungen konsistent und risikoarm umgesetzt werden können.
 - **Audit-Log**: Jede Änderung (INSERT/UPDATE/DELETE) wird protokolliert.
 - **Service Layer**: Logik ist typisiert (Dataclasses) und nutzt Exceptions statt `sys.exit()`.
 - **Import**: CSV/JSONL mit Normalisierung, Duplikat-Schutz (Hash).
-- **Incomplete**: unvollständige Buchungen werden live aus `expenses`/`income` berechnet.
+- **Entscheidungsnachweise**: `services/decisions.py` verwaltet Begründung, Annahmen,
+  Status und Audit-Stände. `explain` ordnet erneuerte Nachweise ihrer Audit-ID zu.
+- **Incomplete**: Daten- und Nachweislücken werden live aus allen drei Buchungstabellen ermittelt.
 - **Summary**: Jahreszusammenfassung inkl. RC/Steuerlogik und Hinweis auf
   unklassifizierte RC-Altbuchungen.
 - **VAT Report**: ELSTER-naher UStVA-Arbeitsbericht (`vat-report`) mit
@@ -445,7 +447,7 @@ Offene Change Requests werden innerhalb der jeweiligen Spec dokumentiert.
 | 020 | Transparente und sichere DB-Migrationen | Implementiert |
 | 021 | Versionierte Exportläufe mit Manifest (inkl. Snapshot- und Kollisionsschutz) | Implementiert |
 | 022 | Versionierter Skill als primäre Dokumentation und Bestätigung in der Config | Implementiert |
-| 023 | Begründungen und Annahmen an Buchungen und Privatvorgängen, Audit-Historie und Vollständigkeitsfilter | Offen |
+| 023 | Begründungen und Annahmen an Buchungen und Privatvorgängen, Audit-Historie und Vollständigkeitsfilter | Implementiert |
 | 024 | Versionierter Regelkatalog und `--rule` als alternative Nachweisgrundlage | Offen |
 | 025 | Optionale Rechnungsnummer | Implementiert |
 | 026 | Innergemeinschaftlicher Warenerwerb und OSS-Erlöse | Offen |

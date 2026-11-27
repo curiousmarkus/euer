@@ -1,7 +1,10 @@
 import csv
 import json
+import math
 import sys
 
+from .services.decisions import validate_decision
+from .services.errors import ValidationError
 from .utils import parse_amount, parse_bool
 
 
@@ -218,29 +221,86 @@ def normalize_import_row(row: dict) -> dict:
     }
 
 
+def import_decision_fields(row: dict, fmt: str) -> tuple[str | None, list[str] | None]:
+    reserved = {
+        "decision",
+        "decision_file",
+        "decision_updated",
+        "decision_id",
+        "status_reasons",
+        "sources",
+        "observations",
+        "uncertainties",
+        "decision_status",
+        "decision_status_reasons",
+        "decision_data",
+        "_context",
+        "rules",
+        "rule",
+    }
+    if fmt == "csv":
+        reserved.add("assumptions")
+    unsupported = reserved.intersection(row)
+    if fmt == "jsonl":
+        unsupported.update(
+            key
+            for key, value in row.items()
+            if key != "assumptions" and isinstance(value, (dict, list))
+        )
+    if unsupported:
+        raise ValidationError("Unzulässige Nachweisfelder: " + ", ".join(sorted(unsupported)))
+    reasoning = row.get("reasoning")
+    if fmt == "csv" and isinstance(reasoning, str) and not reasoning.strip():
+        reasoning = None
+    if fmt == "jsonl" and any(
+        key in row and row[key] is None for key in ("reasoning", "assumptions")
+    ):
+        raise ValidationError("Gelieferte Nachweisfelder dürfen nicht null sein.")
+    return validate_decision(reasoning, row.get("assumptions"))
+
+
+def _json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Doppelter JSON-Schlüssel: {key}")
+        result[key] = value
+    return result
+
+
+def _finite_float(raw):
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"Nicht endliche JSON-Zahl: {raw}")
+    return value
+
+
+def _read_rows(stream, fmt):
+    if fmt == "csv":
+        return list(csv.DictReader(stream))
+    rows = []
+    for idx, line in enumerate(stream, 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(
+                line,
+                object_pairs_hook=_json_object,
+                parse_float=_finite_float,
+                parse_constant=_finite_float,
+            )
+            if not isinstance(obj, dict):
+                raise ValueError("JSON-Zeile muss ein Objekt enthalten.")
+        except ValueError as exc:
+            raise ValueError(f"Zeile {idx}: {exc}") from exc
+        rows.append(obj)
+    return rows
+
+
 def iter_import_rows(path: str, fmt: str) -> list[dict]:
     """Lädt Importdaten aus Datei oder stdin."""
-    rows: list[dict] = []
     if path == "-":
-        stream = sys.stdin
-        if fmt == "csv":
-            reader = csv.DictReader(stream)
-            rows.extend(reader)
-        else:
-            for line in stream:
-                if not line.strip():
-                    continue
-                rows.append(json.loads(line))
-        return rows
-
+        return _read_rows(sys.stdin, fmt)
     encoding = "utf-8-sig" if fmt == "csv" else "utf-8"
-    with open(path, "r", encoding=encoding) as f:
-        if fmt == "csv":
-            reader = csv.DictReader(f)
-            rows.extend(reader)
-        else:
-            for line in f:
-                if not line.strip():
-                    continue
-                rows.append(json.loads(line))
-    return rows
+    with open(path, encoding=encoding) as stream:
+        return _read_rows(stream, fmt)

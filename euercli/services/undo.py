@@ -7,7 +7,8 @@ import sqlite3
 from dataclasses import dataclass
 
 from ..constants import DEFAULT_USER
-from ..db import log_audit, row_to_dict
+from ..db import row_to_dict
+from .decisions import booking_write, record_booking
 from .errors import RecordNotFoundError, ValidationError
 
 
@@ -36,6 +37,7 @@ def get_audit_entry_by_id(conn: sqlite3.Connection, audit_id: int) -> sqlite3.Ro
     ).fetchone()
 
 
+@booking_write
 def undo_mutation(
     conn: sqlite3.Connection,
     *,
@@ -101,6 +103,15 @@ def undo_mutation(
             details={"audit_id": audit_entry_id, "record_id": record_id},
         )
 
+    if old_data:
+        old_data = {
+            "reasoning": None,
+            "assumptions": "[]",
+            "decision_status": "missing",
+            "decision_status_reasons": '["reasoning_missing"]',
+            **old_data,
+        }
+
     summary = ""
 
     if action == "INSERT":
@@ -123,14 +134,14 @@ def undo_mutation(
             f"UPDATE {table_name} SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
             (record_id,),
         )
-        log_audit(
+        record_booking(
             conn,
             table_name,
             record_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=current_data,
-            new_data={"undo_of_audit_id": audit_entry_id, "deleted_at": "CURRENT_TIMESTAMP"},
+            undo_of=audit_entry_id,
             user=audit_user,
         )
         summary = f"{table_name} #{record_id} (erstellt bei #{audit_entry_id}) in den Papierkorb verschoben."
@@ -149,14 +160,14 @@ def undo_mutation(
                 f"UPDATE {table_name} SET deleted_at = NULL WHERE id = ?",
                 (record_id,),
             )
-            log_audit(
+            record_booking(
                 conn,
                 table_name,
                 record_id,
                 "UPDATE",
                 record_uuid=record_uuid,
                 old_data=current_data,
-                new_data={"undo_of_audit_id": audit_entry_id, "deleted_at": None},
+                undo_of=audit_entry_id,
                 user=audit_user,
             )
             summary = f"{table_name} #{record_id} aus dem Papierkorb wiederhergestellt."
@@ -180,13 +191,13 @@ def undo_mutation(
                 f"INSERT INTO {table_name} ({col_names}) VALUES ({placeholders})",
                 insert_vals,
             )
-            log_audit(
+            record_booking(
                 conn,
                 table_name,
                 record_id,
                 "INSERT",
                 record_uuid=record_uuid,
-                new_data={"undo_of_audit_id": audit_entry_id, **old_data},
+                undo_of=audit_entry_id,
                 user=audit_user,
             )
             summary = (
@@ -219,14 +230,14 @@ def undo_mutation(
             f"UPDATE {table_name} SET {set_clause} WHERE id = ?",
             update_vals,
         )
-        log_audit(
+        record_booking(
             conn,
             table_name,
             record_id,
             "UPDATE",
             record_uuid=record_uuid,
             old_data=current_data,
-            new_data={"undo_of_audit_id": audit_entry_id, **old_data},
+            undo_of=audit_entry_id,
             user=audit_user,
         )
         summary = (
@@ -238,9 +249,6 @@ def undo_mutation(
             f"Aktion '{action}' kann nicht rückgängig gemacht werden.",
             code="action_not_undoable",
         )
-
-    if auto_commit:
-        conn.commit()
 
     return UndoResult(
         audit_id=audit_entry_id,

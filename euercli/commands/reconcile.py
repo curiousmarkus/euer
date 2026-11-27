@@ -2,96 +2,9 @@ import sys
 from pathlib import Path
 
 from ..config import get_audit_user, get_private_accounts, load_config
-from ..db import get_db_connection, log_audit, row_to_dict
+from ..db import get_db_connection
 from ..services.errors import ValidationError
-from ..services.private_classification import classify_expense_private_paid
-
-
-def _reconcile_private_expenses(
-    conn,
-    *,
-    private_accounts: list[str],
-    audit_user: str,
-    year: int | None,
-    dry_run: bool,
-) -> tuple[int, int, int, list[tuple[int, bool, str, bool, str]]]:
-    query = "SELECT * FROM expenses WHERE deleted_at IS NULL"
-    params: list[object] = []
-    if year is not None:
-        query += " AND strftime('%Y', COALESCE(payment_date, invoice_date)) = ?"
-        params.append(str(year))
-    query += " ORDER BY COALESCE(payment_date, invoice_date) ASC, id ASC"
-
-    category_rows = conn.execute(
-        "SELECT id, name FROM categories WHERE type = 'expense'"
-    ).fetchall()
-    category_lookup = {row["id"]: row["name"] for row in category_rows}
-
-    checked = 0
-    changed = 0
-    skipped_manual = 0
-    changes: list[tuple[int, bool, str, bool, str]] = []
-
-    rows = conn.execute(query, params).fetchall()
-    for row in rows:
-        checked += 1
-        old_is_private_paid = bool(row["is_private_paid"])
-        old_classification = row["private_classification"] or "none"
-
-        if old_classification == "manual":
-            skipped_manual += 1
-            continue
-
-        category_name = category_lookup.get(row["category_id"])
-        new_is_private_paid, new_classification = classify_expense_private_paid(
-            account=row["account"],
-            category_name=category_name,
-            private_accounts=private_accounts,
-        )
-
-        if new_is_private_paid == old_is_private_paid and new_classification == old_classification:
-            continue
-
-        changed += 1
-        changes.append(
-            (
-                row["id"],
-                old_is_private_paid,
-                old_classification,
-                new_is_private_paid,
-                new_classification,
-            )
-        )
-
-        if dry_run:
-            continue
-
-        old_data = row_to_dict(row)
-        new_data = dict(old_data)
-        new_data["is_private_paid"] = 1 if new_is_private_paid else 0
-        new_data["private_classification"] = new_classification
-
-        conn.execute(
-            """UPDATE expenses
-               SET is_private_paid = ?, private_classification = ?
-               WHERE id = ?""",
-            (1 if new_is_private_paid else 0, new_classification, row["id"]),
-        )
-        log_audit(
-            conn,
-            "expenses",
-            row["id"],
-            "MIGRATE",
-            record_uuid=row["uuid"],
-            old_data=old_data,
-            new_data=new_data,
-            user=audit_user,
-        )
-
-    if not dry_run:
-        conn.commit()
-
-    return checked, changed, skipped_manual, changes
+from ..services.private_classification import reconcile_private_expenses
 
 
 def cmd_reconcile_private(args):
@@ -103,7 +16,7 @@ def cmd_reconcile_private(args):
 
     try:
         private_accounts = get_private_accounts(config)
-        checked, changed, skipped_manual, changes = _reconcile_private_expenses(
+        checked, changed, skipped_manual, changes = reconcile_private_expenses(
             conn,
             private_accounts=private_accounts,
             audit_user=audit_user,

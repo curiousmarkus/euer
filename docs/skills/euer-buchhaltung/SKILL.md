@@ -2,7 +2,7 @@
 name: euer-buchhaltung
 description: "Nutze diesen Skill für deutsche EÜR-Buchhaltung mit euer: Rechnungen und Belege buchen, Kontoauszüge einlesen und abgleichen, Einnahmen, Ausgaben und Privatvorgänge erfassen, Buchungen korrigieren, Belege prüfen, EÜR und UStVA auswerten oder die Buchhaltung einrichten. Gilt auch für allgemeine Agenten ohne separate Agenten-Rolle."
 metadata:
-  version: "1.4.1"
+  version: "1.5.0"
 ---
 
 # EÜR Buchhaltung
@@ -24,7 +24,7 @@ gehören in das persönliche Mandanten-Dossier (`AGENTS.md`), nicht in den Skill
 
 Nach einem Update lies die neue `SKILL.md` und benötigte Referenzen oder beginne
 eine neue Sitzung. Bestätige **erst danach** die Version aus deiner tatsächlich
-geladenen `SKILL.md` mit `euer setup --set skill.version "1.4.1"`.
+geladenen `SKILL.md` mit `euer setup --set skill.version "1.5.0"`.
 Die Bestätigung ist eine Selbstauskunft. Bei fehlenden Update-Rechten informiere
 den Nutzer; `--ignore-skill-version` ermöglicht einen einzelnen CLI-Aufruf.
 
@@ -46,6 +46,11 @@ den Nutzer; `--ignore-skill-version` ermöglicht einen einzelnen CLI-Aufruf.
    Erfinde keine Zahlung, kein Datum, keinen Beleg, Steuersatz,
    Vorsteuerbetrag oder Reverse-Charge-Typ. Schutzprüfungen nur nach
    belegter Klärung und mit dokumentiertem Grund übergehen.
+
+4. Begründe bei jeder neuen Buchung und fachlichen Korrektur mit `--reasoning`,
+   warum Kategorie und Behandlung zum belegten Vorgang passen. Nenne relevante
+   Fundstellen im Text und erfasse entscheidungsrelevante Annahmen einzeln mit
+   `--assumption`. Prüfe bei Korrekturen auch bisherige Annahmen.
 
 ### Vom Kontoauszug ausgehen
 
@@ -78,14 +83,19 @@ den Nutzer; `--ignore-skill-version` ermöglicht einen einzelnen CLI-Aufruf.
    ungeklärte Zahlung als Rückfrage fest.
 3. Nutze den tatsächlichen EUR-Zahlbetrag als `--amount`, das belegte
    Wertstellungsdatum als `--payment-date` und einen Fremdwährungsbetrag
-   zusätzlich als `--foreign`. Ausgaben sind negativ, Einnahmen und separate
-   Privatvorgänge positiv. Übernimm Vorsteuer nur aus dem Beleg; schätze sie
+   zusätzlich als `--foreign`. Zahlungen für Ausgaben sind üblicherweise negativ,
+   Einnahmen positiv. Bewahre bei einer belegten Erlösminderung das negative
+   Vorzeichen der Einnahmekorrektur. Separate Privatvorgänge erfordern positive Beträge. Übernimm Vorsteuer nur aus dem Beleg; schätze sie
    insbesondere bei Bewirtung nicht aus dem Zahlbetrag.
 4. Benenne und lege den Beleg nach der persönlichen Regel ab: Belegname nach
    Rechnungsdatum, Jahresordner nach Zahlungsdatum. Verknüpfe den Dateinamen
    mit der Buchung. Fehlt der Beleg, erfinde keinen Dateinamen.
 
 ### Nachkontrolle und Rückmeldung
+
+Mit `euer incomplete list --missing reasoning` findest du auch Altfälle und
+veraltete Erklärungen. Lies den damaligen Stand mit `euer explain`, prüfe die
+Belege und dokumentiere bei der Ergänzung, was du heute nachvollziehen kannst.
 
 1. Prüfe `euer incomplete list`, `euer receipt check --year YYYY` und
    `euer receipt unbooked --year YYYY --format json`. Prüfe bei jedem Treffer

@@ -84,7 +84,8 @@ Der Agent nutzt dafür die CLI:
 1. Er liest die gültigen Kategorien mit `euer list categories` und bei Bedarf deine
    Buchungskonten mit `euer list ledger-accounts`.
 2. Er bucht Ausgaben mit `euer add expense` und Einnahmen mit `euer add income`;
-   den jeweiligen Beleg verknüpft er über `--receipt`.
+   den jeweiligen Beleg verknüpft er über `--receipt`. Seine Begründung hält
+   er mit `--reasoning` fest. Mit `euer explain expense ID` kannst du sie nachlesen.
 3. Mit `euer incomplete list` prüft er, welche Angaben noch fehlen, und fragt bei
    Unklarheiten nach.
    `euer receipt unbooked --year 2026 --format json` findet Belegdateien ohne

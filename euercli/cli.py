@@ -22,6 +22,7 @@ from .commands import (
     cmd_delete_income,
     cmd_delete_private_transfer,
     cmd_doctor,
+    cmd_explain,
     cmd_export,
     cmd_import,
     cmd_incomplete_list,
@@ -627,6 +628,37 @@ def build_parser() -> argparse.ArgumentParser:
     upd_private_parser.set_defaults(clear_related_expense=False)
     upd_private_parser.set_defaults(func=cmd_update_private_transfer)
 
+    for booking_parser in (
+        add_expense_parser,
+        add_income_parser,
+        add_private_deposit_parser,
+        add_private_withdrawal_parser,
+        upd_exp_parser,
+        upd_inc_parser,
+        upd_private_parser,
+    ):
+        booking_parser.add_argument("--reasoning", help="Fallbezogene Begründung")
+        group = booking_parser.add_mutually_exclusive_group()
+        group.add_argument(
+            "--assumption", dest="assumptions", action="append", help="Annahme (wiederholbar)"
+        )
+        if booking_parser in (upd_exp_parser, upd_inc_parser, upd_private_parser):
+            group.add_argument(
+                "--clear-assumptions",
+                dest="assumptions",
+                action="store_const",
+                const=[],
+                help="Bisherige Annahmen leeren",
+            )
+
+    explain_parser = subparsers.add_parser(
+        "explain", help="Entscheidungsnachweis und Historie anzeigen"
+    )
+    explain_parser.add_argument("kind", choices=["expense", "income", "transfer"])
+    explain_parser.add_argument("id", type=int)
+    explain_parser.add_argument("--json", action="store_true")
+    explain_parser.set_defaults(func=cmd_explain)
+
     # --- delete ---
     delete_parser = subparsers.add_parser("delete", help="Löscht Transaktion")
     delete_subparsers = delete_parser.add_subparsers(dest="type", required=True)
@@ -870,7 +902,12 @@ def build_parser() -> argparse.ArgumentParser:
     incomplete_list_parser = incomplete_subparsers.add_parser(
         "list", help="Listet unvollständige Einträge"
     )
-    incomplete_list_parser.add_argument("--type", choices=["expense", "income"], help="Typ filtern")
+    incomplete_list_parser.add_argument(
+        "--missing", choices=["all", "data", "reasoning", "reasoning-only"], default="all"
+    )
+    incomplete_list_parser.add_argument(
+        "--type", choices=["expense", "income", "transfer"], help="Typ filtern"
+    )
     incomplete_list_parser.add_argument("--year", type=int, help="Jahr filtern")
     incomplete_list_parser.add_argument("--format", choices=["table", "csv"], default="table")
     incomplete_list_parser.set_defaults(func=cmd_incomplete_list)

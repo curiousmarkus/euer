@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .schema import SCHEMA, SEED_CATEGORIES
+from .schema import DECISION_COLUMNS, PRIVATE_TRANSFER_SCHEMA, SCHEMA, SEED_CATEGORIES
 from .services.eur import category_key_for_name
 
 
@@ -66,17 +66,21 @@ def _preflight_001(conn: sqlite3.Connection) -> MigrationImpact:
     )
 
 
-def _apply_001(conn: sqlite3.Connection) -> None:
+def _apply_ddl(conn: sqlite3.Connection, ddl: str) -> None:
     # executescript() commits a pending transaction before running the script.
     # Execute statements individually so the surrounding migration can roll back.
     statement = ""
-    for line in SCHEMA.splitlines(keepends=True):
+    for line in ddl.splitlines(keepends=True):
         statement += line
         if sqlite3.complete_statement(statement):
             conn.execute(statement)
             statement = ""
     if statement.strip():
         raise ValueError("Unvollständiges Basisschema")
+
+
+def _apply_001(conn: sqlite3.Connection) -> None:
+    _apply_ddl(conn, SCHEMA)
     for name, eur_line, cat_type in SEED_CATEGORIES:
         eur_key = category_key_for_name(name, cat_type)
         exists = conn.execute(
@@ -583,6 +587,29 @@ def _apply_010(conn: sqlite3.Connection) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_income_account ON income(account)")
 
 
+def _preflight_011(conn: sqlite3.Connection) -> MigrationImpact:
+    count = sum(
+        conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for table in ("expenses", "income", "private_transfers")
+        if table in _get_tables(conn) and "reasoning" not in _get_table_columns(conn, table)
+    )
+    return MigrationImpact(
+        affected_count=count,
+        description="Ergänzt Entscheidungsnachweise. Bestehende Buchungen erhalten den Status missing.",
+    )
+
+
+def _apply_011(conn: sqlite3.Connection) -> None:
+    # Frühe lokale Datenbanken enthielten nur die Einnahmen- und Ausgabentabellen.
+    if "private_transfers" not in _get_tables(conn):
+        _apply_ddl(conn, PRIVATE_TRANSFER_SCHEMA)
+    for table in ("expenses", "income", "private_transfers"):
+        columns = _get_table_columns(conn, table)
+        for name, ddl in DECISION_COLUMNS.items():
+            if name not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+
+
 # Registrierte Migrationen in sequentieller Reihenfolge
 MIGRATIONS: list[Migration] = [
     Migration(
@@ -635,6 +662,9 @@ MIGRATIONS: list[Migration] = [
         "Zahlungskonto für Einnahmen (Spec 029)",
         _preflight_010,
         _apply_010,
+    ),
+    Migration(
+        "011_booking_decisions", "Entscheidungsnachweise (Spec 023)", _preflight_011, _apply_011
     ),
 ]
 
@@ -719,6 +749,9 @@ def detect_legacy_schema_state(conn: sqlite3.Connection) -> tuple[str, list[str]
     if "account" in inc_cols:
         satisfied.append("010_income_account")
 
+    if all(DECISION_COLUMNS.keys() <= cols.keys() for cols in (exp_cols, inc_cols, private_cols)):
+        satisfied.append("011_booking_decisions")
+
     current_version = satisfied[-1] if satisfied else "unbekannt"
     return (f"{current_version} (abgeleitet)", satisfied)
 
@@ -740,6 +773,14 @@ def get_migration_plan(
         )
     if applied and applied != set(known_ids[: len(applied)]):
         raise ValueError("Die Datenbank enthält eine lückenhafte Migrationshistorie.")
+
+    if "011_booking_decisions" in applied:
+        for table in ("expenses", "income", "private_transfers"):
+            missing = DECISION_COLUMNS.keys() - _get_table_columns(conn, table).keys()
+            if missing:
+                raise ValueError(
+                    f"Schemastand 011 unvollständig: In {table} fehlen {', '.join(sorted(missing))}."
+                )
 
     legacy_stamps: list[str] = []
     if not applied:

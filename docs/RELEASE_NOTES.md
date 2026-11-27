@@ -8,7 +8,7 @@ Für Installationen ab 0.8.1 ergänzen sie die normale Update-Sequenz aus der
 pipx upgrade euer
 euer doctor
 # Skill vollständig aus dem Bundle-Pfad installieren und neu laden
-euer setup --set skill.version "1.4.1"
+euer setup --set skill.version "1.5.0"
 euer init
 euer incomplete list
 euer summary --year 2026
@@ -38,6 +38,26 @@ Bei jedem neuen Release steht der konkrete Handlungsbedarf für Skill, Rolle,
 Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
+
+## Unveröffentlicht
+
+Ausgaben, Einnahmen und Privatvorgänge unterstützen eine fallbezogene Begründung
+und Annahmen. `euer explain expense 42 --json` zeigt den aktuellen Stand und
+die historischen Nachweise. CSV-Importe unterstützen `reasoning`, JSONL-Importe
+zusätzlich `assumptions` als Textliste.
+
+**Upgrade.** Bei DATEV-Nutzung zuerst das Add-on mit Unterstützung für
+`011_booking_decisions` installieren, danach den Core aktualisieren. Die Datenbank
+sichern, `euer init --dry-run` prüfen und mit `euer init` migrieren. Alte
+Buchungen bleiben in Auswertungen und Exporten enthalten. Sie erscheinen jetzt
+auch bei vollständigen Buchungsdaten unter `euer incomplete list --missing reasoning`.
+Begründungen nach Belegprüfung über `update` ergänzen. Für die bisherige
+Prüfung auf fehlende Buchungsdaten `euer incomplete list --missing data` verwenden.
+
+**Agenten-Dateien.** Das vollständige Skill-Bundle 1.5.0 aus dem von `euer doctor`
+genannten Pfad installieren, neu laden und mit `euer setup --set skill.version "1.5.0"`
+bestätigen. In lokalen Onboarding-Prompts die Versionsbestätigung aktualisieren.
+Für Rolle, Agenten-Adapter und persönliches Mandanten-Dossier entfällt eine Anpassung.
 
 ## 0.16.2
 

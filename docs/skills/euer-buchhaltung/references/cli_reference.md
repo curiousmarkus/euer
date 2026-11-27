@@ -46,7 +46,7 @@ Ersteinrichtung (interaktiv oder --set KEY VALUE)
 |---|---|
 | `--set` | Setzt einen Config-Wert direkt (z.B. tax.mode small_business) |
 
-**Beispiel:** `euer setup --set skill.version "1.4.1"`
+**Beispiel:** `euer setup --set skill.version "1.5.0"`
 
 ### euer import
 
@@ -73,6 +73,11 @@ sowie die unscharfe Prüfung. Fachliche Validierung bleibt aktiv, auch für
 identischem Beleg bleiben ein Kontokonflikt, auch mit diesem Flag.
 Jeder Fehler rollt vorbereitete Buchungen und Audit-Einträge zurück.
 `--dry-run` führt dieselben Prüfungen aus und speichert nichts.
+
+CSV und JSONL unterstützen `reasoning` als Freitext. Eine leere CSV-Zelle lässt
+die Erklärung offen. JSONL unterstützt zusätzlich `assumptions` als Liste
+von Texten zusammen mit einer Begründung. Bei übersprungenen Duplikaten dient
+`update` zum Nachtragen. Fehlerhafte Nachweisfelder brechen den gesamten Lauf ab.
 
 Bulk-Import von Transaktionen
 
@@ -129,13 +134,16 @@ Ausgabe hinzufügen
                      [--vat-rate {0.0,7.0,19.0}] [--tip ENTERTAINMENT_TIP_EUR]
                      [--entertainment-vat-status {deductible,no_deduction,needs_review}]
                      [--private-paid] [--rc {eu,third-country}] [--force]
-                     [--allow-duplicate]`
+                     [--allow-duplicate]
+                     [--reasoning TEXT] [--assumption TEXT]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
 | `--payment-date`, `--date` | Wertstellungsdatum (YYYY-MM-DD) |
 | `--invoice-date` | Rechnungsdatum (YYYY-MM-DD) |
 | `--vendor` | Lieferant/Zweck |
@@ -168,13 +176,16 @@ Einnahme hinzufügen
                     --amount AMOUNT [--account ACCOUNT] [--foreign FOREIGN]
                     [--receipt RECEIPT] [--invoice-number INVOICE_NUMBER]
                     [--notes NOTES] [--vat VAT] [--vat-rate {0.0,7.0,19.0}]
-                    [--tax-free] [--force] [--allow-duplicate]`
+                    [--tax-free] [--force] [--allow-duplicate]
+                     [--reasoning TEXT] [--assumption TEXT]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
 | `--payment-date`, `--date` | Wertstellungsdatum (YYYY-MM-DD) |
 | `--invoice-date` | Rechnungsdatum (YYYY-MM-DD) |
 | `--source` | Quelle/Zweck |
@@ -200,13 +211,16 @@ Privateinlage hinzufügen
 
 **Syntax:** `euer add private-deposit [-h] --date DATE --amount AMOUNT
                              --description DESCRIPTION [--notes NOTES]
-                             [--related-expense-id RELATED_EXPENSE_ID]`
+                             [--related-expense-id RELATED_EXPENSE_ID]
+                     [--reasoning TEXT] [--assumption TEXT]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
 | `--date` | Datum (YYYY-MM-DD) |
 | `--amount` | Betrag in EUR (positiv) |
 | `--description` | Beschreibung |
@@ -221,13 +235,16 @@ Privatentnahme hinzufügen
 
 **Syntax:** `euer add private-withdrawal [-h] --date DATE --amount AMOUNT
                                 --description DESCRIPTION [--notes NOTES]
-                                [--related-expense-id RELATED_EXPENSE_ID]`
+                                [--related-expense-id RELATED_EXPENSE_ID]
+                     [--reasoning TEXT] [--assumption TEXT]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
 | `--date` | Datum (YYYY-MM-DD) |
 | `--amount` | Betrag in EUR (positiv) |
 | `--description` | Beschreibung |
@@ -407,13 +424,17 @@ Ausgabe aktualisieren
                         [--private-paid | --no-private-paid]
                         [--rc {eu,third-country} | --no-rc] [--force]
                         [--allow-duplicate]
-                        id`
+                        id
+                     [--reasoning TEXT] [--assumption TEXT | --clear-assumptions]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
+| `--clear-assumptions` | Zusammen mit neuer Begründung alle Annahmen leeren. Angegebene Annahmen ersetzen die bisherige Liste, ohne Annahmenflag gilt sie weiter. |
 | `id` | ID der Ausgabe |
 | `--payment-date`, `--date` | Neues Wertstellungsdatum |
 | `--invoice-date` | Neues Rechnungsdatum |
@@ -451,13 +472,17 @@ Einnahme aktualisieren
                        [--notes NOTES] [--vat VAT]
                        [--vat-rate {0.0,7.0,19.0}] [--tax-free] [--force]
                        [--allow-duplicate]
-                       id`
+                       id
+                     [--reasoning TEXT] [--assumption TEXT | --clear-assumptions]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
+| `--clear-assumptions` | Zusammen mit neuer Begründung alle Annahmen leeren. Angegebene Annahmen ersetzen die bisherige Liste, ohne Annahmenflag gilt sie weiter. |
 | `id` | ID der Einnahme |
 | `--payment-date`, `--date` | Neues Wertstellungsdatum |
 | `--invoice-date` | Neues Rechnungsdatum |
@@ -486,13 +511,17 @@ Privatvorgang aktualisieren
                                  [--description DESCRIPTION] [--notes NOTES]
                                  [--related-expense-id RELATED_EXPENSE_ID |
                                  --clear-related-expense]
-                                 id`
+                                 id
+                     [--reasoning TEXT] [--assumption TEXT | --clear-assumptions]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
+| `--clear-assumptions` | Zusammen mit neuer Begründung alle Annahmen leeren. Angegebene Annahmen ersetzen die bisherige Liste, ohne Annahmenflag gilt sie weiter. |
 | `id` | ID des Privatvorgangs |
 | `--date` | Neues Datum |
 | `--amount` | Neuer Betrag |
@@ -905,6 +934,22 @@ Ein Scan ohne Treffer beweist weder Vollständigkeit noch fachliche Richtigkeit.
 
 **Beispiel:** `euer receipt open 1`
 
+### euer explain
+
+`euer explain expense|income|transfer ID [--json]` zeigt den aktuellen Buchungsstand,
+die zugehörige Begründung samt Annahmen und die chronologische Audit-Historie.
+Eine fachliche Änderung kann den Nachweis veralten lassen. Ein Wechsel der
+Belegreferenz wird zusätzlich ausgewiesen. Eine neue Erklärung erneuert den
+Nachweis. Auch identischer Text erhält bei erneuter Bestätigung eine eigene Audit-ID.
+
+| Argument | Bedeutung |
+|---|---|
+| `kind` | Buchungsart `expense`, `income` oder `transfer` |
+| `id` | Numerische Buchungs-ID |
+| `--json` | Maschinenlesbarer Stand mit `booking`, `status`, `status_reasons`, `latest_decision`, `history` und `audit_history` |
+
+**Beispiel:** `euer explain expense 42 --json`
+
 ### euer incomplete
 
 Unvollständige Buchungen
@@ -923,7 +968,7 @@ Unvollständige Buchungen
 
 Listet unvollständige Einträge
 
-**Syntax:** `euer incomplete list [-h] [--type {expense,income}] [--year YEAR]
+**Syntax:** `euer incomplete list [-h] [--missing {all,data,reasoning,reasoning-only}] [--type {expense,income,transfer}] [--year YEAR]
                          [--format {table,csv}]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
@@ -931,6 +976,7 @@ Listet unvollständige Einträge
 
 | Argument | Bedeutung |
 |---|---|
+| `--missing` | `all` zeigt alle Lücken. `data` findet fehlende Buchungsdaten, `reasoning` fehlende oder veraltete Erklärungen, `reasoning-only` ausschließlich Nachweislücken bei vollständigen Daten. |
 | `--type` | Typ filtern |
 | `--year` | Jahr filtern |
 | `--format` | Ausgabeformat (`table` oder `csv`) |

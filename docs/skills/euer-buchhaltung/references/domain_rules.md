@@ -8,7 +8,7 @@ steuerliche Einordnung nicht selbst.
 
 ## Geltung und Quellen der wichtigsten Wenn-Dann-Regeln
 
-Die CLI-Regeln dieser Referenz beschreiben Skill 1.4.1. Bei älteren Buchungen
+Die CLI-Regeln dieser Referenz beschreiben Skill 1.5.0. Bei älteren Buchungen
 gelten Beleg, Zahlungsjahr und damaliger Steuerstatus; eine spätere Änderung der
 globalen Config ersetzt deren ursprüngliche Behandlung nicht.
 
@@ -431,6 +431,13 @@ Bedingungen unklar bleiben, kläre den Sachverhalt vor der Buchung.
   - Wenn Payment-Provider wie Stripe, PayPal oder Amazon Guthaben auf das Geschäftskonto auskehren, handelt es sich um einen **reinen Geldtransit zwischen betrieblichen Finanzkonten**.
   - Diese Auszahlungen dürfen **keinesfalls erneut als Einnahme gebucht werden**, da der Umsatz bereits bei Entstehung (Zufluss auf dem Stripe-/PayPal-Konto) als Einnahme erfasst wurde.
   - Beim CSV-/JSONL-Import müssen explizite Transfers (z. B. `type="transfer"`) abgefangen und abgewiesen werden; sie dürfen niemals über das positive Betragsvorzeichen automatisch zu Einnahmen umgedeutet werden.
+
+### Entscheidungen nachvollziehen
+
+Eine nachgetragene Erklärung beschreibt die heutige Prüfung anhand von Beleg,
+Kontoauszug und Dossier. Bei ungeklärter betrieblicher Nutzung die Unsicherheit
+als Annahme kenntlich machen oder die benötigte Auskunft einholen. Ein
+Belegwechsel oder eine fachliche Wertänderung erfordert die erneute Prüfung.
 
 ### CLI-Schutzprüfungen und Korrekturen
 

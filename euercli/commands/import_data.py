@@ -1,4 +1,3 @@
-import json
 import sys
 from pathlib import Path
 
@@ -10,7 +9,12 @@ from ..config import (
     load_config,
 )
 from ..db import get_db_connection
-from ..importers import get_tax_config, iter_import_rows, normalize_import_row
+from ..importers import (
+    get_tax_config,
+    import_decision_fields,
+    iter_import_rows,
+    normalize_import_row,
+)
 from ..services.categories import get_category_by_name
 from ..services.duplicates import DuplicateAction
 from ..services.errors import ValidationError
@@ -33,7 +37,7 @@ def print_import_schema() -> None:
     print(
         "  category, account, ledger_account, foreign_amount, receipt_name, invoice_number, notes, rc, "
         "private_paid, vat_input, vat_output, vat_rate, vat_code, tax_free"
-        ", entertainment_tip_eur, entertainment_vat_status"
+        ", entertainment_tip_eur, entertainment_vat_status, reasoning, assumptions (nur JSONL)"
     )
     print()
     print("Minimaler JSONL-Datensatz (Ausgabe):")
@@ -111,7 +115,7 @@ def cmd_import(args):
 
     try:
         rows = iter_import_rows(args.file, args.format)
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         conn.close()
         print(f"Fehler: Importdatei konnte nicht gelesen werden: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -126,7 +130,14 @@ def cmd_import(args):
 
     for idx, row in enumerate(rows, start=1):
         total += 1
+        try:
+            reasoning, assumptions = import_decision_fields(row, args.format)
+        except ValidationError as exc:
+            errors.append((idx, [exc.message]))
+            continue
         normalized = normalize_import_row(row)
+        normalized["reasoning"] = reasoning
+        normalized["assumptions"] = assumptions
         missing_fields = []
         if normalized.get("invalid_type"):
             missing_fields.append("invalid_type")
@@ -189,6 +200,7 @@ def cmd_import(args):
         sys.exit(1)
 
     allow_duplicate_import = getattr(args, "allow_duplicate", False)
+    conn.execute("BEGIN IMMEDIATE")
     max_expense_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM expenses").fetchone()[0]
     max_income_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM income").fetchone()[0]
     consumed_pre_existing_expense_ids: set[int] = set()
@@ -227,6 +239,8 @@ def cmd_import(args):
                     vendor=str(party),
                     category_name=str(category_name) if category_name is not None else None,
                     amount_eur=float(amount),
+                    reasoning=normalized["reasoning"],
+                    assumptions=normalized["assumptions"],
                     account=str(account) if account is not None else None,
                     default_account=default_account,
                     ledger_account_key=(
@@ -273,6 +287,8 @@ def cmd_import(args):
                     source=str(party),
                     category_name=str(category_name) if category_name is not None else None,
                     amount_eur=float(amount),
+                    reasoning=normalized["reasoning"],
+                    assumptions=normalized["assumptions"],
                     account=str(account) if account is not None else None,
                     default_account=default_account,
                     private_accounts=private_accounts,

@@ -150,7 +150,7 @@ class MigrationsAndInitTestCase(unittest.TestCase):
         conn = sqlite3.connect(self.db_path)
         desc, satisfied = detect_legacy_schema_state(conn)
         conn.close()
-        self.assertIn("010_income_account", desc)
+        self.assertIn("011_booking_decisions", desc)
         self.assertIn("001_initial_schema", satisfied)
         self.assertIn("007_category_eur_key", satisfied)
         self.assertIn("008_soft_delete", satisfied)

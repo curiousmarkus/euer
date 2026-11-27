@@ -268,9 +268,9 @@ category = "Laufende EDV-Kosten"
         self.assertIn("payment_date", unpaid_row[9])
         self.assertNotIn("account", unpaid_row[9])
 
-        # Kunde With Acc should NOT be in incomplete list at all
+        # Alle Buchungsdaten sind vollständig, die Begründung fehlt.
         with_acc_rows = [r for r in rows if r[4] == "Kunde With Acc"]
-        self.assertEqual(len(with_acc_rows), 0)
+        self.assertEqual([row[9] for row in with_acc_rows], ["reasoning (Begründung fehlt)"])
 
     def test_schema_preflight_blocks_command_when_pending_migrations(self):
         import sqlite3
@@ -300,7 +300,7 @@ category = "Laufende EDV-Kosten"
         res = self.run_cli(["list", "income"])
         self.assertNotEqual(res.returncode, 0)
         self.assertIn(
-            "Schemastand '009_invoice_number', erforderlich ist '010_income_account'", res.stderr
+            "Schemastand '009_invoice_number', erforderlich ist '011_booking_decisions'", res.stderr
         )
         self.assertIn("Bitte 'euer init' ausführen", res.stderr)
 

@@ -4,7 +4,7 @@ from .add import (
     cmd_add_private_deposit,
     cmd_add_private_withdrawal,
 )
-from .audit import cmd_audit
+from .audit import cmd_audit, cmd_explain
 from .config import cmd_config_show
 from .delete import cmd_delete_expense, cmd_delete_income, cmd_delete_private_transfer
 from .doctor import cmd_doctor
@@ -39,6 +39,7 @@ __all__ = [
     "cmd_add_private_deposit",
     "cmd_add_private_withdrawal",
     "cmd_audit",
+    "cmd_explain",
     "cmd_config_show",
     "cmd_delete_expense",
     "cmd_delete_income",

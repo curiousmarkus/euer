@@ -1,3 +1,6 @@
+from ..db import row_to_dict
+from .decisions import booking_write, record_booking
+
 USAGE_CONTRIBUTION_CATEGORY = "Fahrtkosten (Nutzungseinlage)"
 
 
@@ -22,3 +25,84 @@ def classify_expense_private_paid(
                 return (True, "account_rule")
 
     return (False, "none")
+
+
+@booking_write
+def reconcile_private_expenses(
+    conn,
+    *,
+    private_accounts: list[str],
+    audit_user: str,
+    year: int | None,
+    dry_run: bool,
+) -> tuple[int, int, int, list[tuple[int, bool, str, bool, str]]]:
+    query = "SELECT * FROM expenses WHERE deleted_at IS NULL"
+    params: list[object] = []
+    if year is not None:
+        query += " AND strftime('%Y', COALESCE(payment_date, invoice_date)) = ?"
+        params.append(str(year))
+    query += " ORDER BY COALESCE(payment_date, invoice_date) ASC, id ASC"
+
+    category_rows = conn.execute(
+        "SELECT id, name FROM categories WHERE type = 'expense'"
+    ).fetchall()
+    category_lookup = {row["id"]: row["name"] for row in category_rows}
+
+    checked = 0
+    changed = 0
+    skipped_manual = 0
+    changes: list[tuple[int, bool, str, bool, str]] = []
+
+    rows = conn.execute(query, params).fetchall()
+    for row in rows:
+        checked += 1
+        old_is_private_paid = bool(row["is_private_paid"])
+        old_classification = row["private_classification"] or "none"
+
+        if old_classification == "manual":
+            skipped_manual += 1
+            continue
+
+        category_name = category_lookup.get(row["category_id"])
+        new_is_private_paid, new_classification = classify_expense_private_paid(
+            account=row["account"],
+            category_name=category_name,
+            private_accounts=private_accounts,
+        )
+
+        if new_is_private_paid == old_is_private_paid and new_classification == old_classification:
+            continue
+
+        changed += 1
+        changes.append(
+            (
+                row["id"],
+                old_is_private_paid,
+                old_classification,
+                new_is_private_paid,
+                new_classification,
+            )
+        )
+
+        if dry_run:
+            continue
+
+        old_data = row_to_dict(row)
+
+        conn.execute(
+            """UPDATE expenses
+               SET is_private_paid = ?, private_classification = ?
+               WHERE id = ?""",
+            (1 if new_is_private_paid else 0, new_classification, row["id"]),
+        )
+        record_booking(
+            conn,
+            "expenses",
+            row["id"],
+            "MIGRATE",
+            record_uuid=row["uuid"],
+            old_data=old_data,
+            user=audit_user,
+        )
+
+    return checked, changed, skipped_manual, changes

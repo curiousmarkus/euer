@@ -3,9 +3,10 @@ from __future__ import annotations
 import sqlite3
 import uuid
 
-from ..db import log_audit, row_to_dict
+from ..db import row_to_dict
 from ..utils import compute_hash
 from .categories import get_category_by_name, resolve_ledger_account
+from .decisions import booking_write, record_booking, validate_decision
 from .duplicates import DuplicateAction, find_all_exact_duplicates
 from .entertainment import resolve_entertainment_fields
 from .errors import RecordNotFoundError, ValidationError
@@ -263,6 +264,7 @@ def _resolve_update_rc_type(
     return rc_type
 
 
+@booking_write
 def migrate_legacy_entertainment_statuses(
     conn: sqlite3.Connection,
     *,
@@ -270,8 +272,7 @@ def migrate_legacy_entertainment_statuses(
 ) -> int:
     """Markiert alte Bewirtungen wiederholbar als prüfbedürftig und auditiert sie."""
     rows = conn.execute(
-        """SELECT e.id, e.uuid, e.entertainment_tip_eur, e.entertainment_vat_status,
-                  e.amount_eur, e.vat_input, e.category_id
+        """SELECT e.*
            FROM expenses e
            JOIN categories c ON c.id = e.category_id
            WHERE c.eur_key = 'entertainment'
@@ -279,32 +280,24 @@ def migrate_legacy_entertainment_statuses(
            ORDER BY e.id"""
     ).fetchall()
     for row in rows:
-        old_data = {
-            "amount_eur": row["amount_eur"],
-            "vat_input": row["vat_input"],
-            "entertainment_tip_eur": row["entertainment_tip_eur"],
-            "entertainment_vat_status": row["entertainment_vat_status"],
-            "category_id": row["category_id"],
-        }
+        old_data = dict(row)
         conn.execute(
             "UPDATE expenses SET entertainment_vat_status = 'needs_review' WHERE id = ?",
             (row["id"],),
         )
-        log_audit(
+        record_booking(
             conn,
             "expenses",
             row["id"],
             "MIGRATE",
             record_uuid=row["uuid"],
             old_data=old_data,
-            new_data={**old_data, "entertainment_vat_status": "needs_review"},
             user=audit_user,
         )
-    if rows:
-        conn.commit()
     return len(rows)
 
 
+@booking_write
 def create_expense(
     conn: sqlite3.Connection,
     *,
@@ -322,6 +315,8 @@ def create_expense(
     receipt_name: str | None = None,
     invoice_number: str | None = None,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     rc_type: str = "none",
     vat: float | None = None,
     vat_input: float | None = None,
@@ -346,6 +341,7 @@ def create_expense(
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
     auto_commit: bool = True,
 ) -> Expense | None:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     resolved_payment_date, resolved_invoice_date = resolve_dates(
         payment_date=payment_date,
         invoice_date=invoice_date,
@@ -576,41 +572,17 @@ def create_expense(
     record_id = cursor.lastrowid
     assert record_id is not None
 
-    new_data = {
-        "uuid": record_uuid,
-        "receipt_name": receipt_name,
-        "payment_date": resolved_payment_date,
-        "invoice_date": resolved_invoice_date,
-        "invoice_number": invoice_number,
-        "vendor": vendor,
-        "category_id": category_id,
-        "amount_eur": amount_eur,
-        "account": resolved_account,
-        "ledger_account": resolved_ledger_account_key,
-        "foreign_amount": foreign_amount,
-        "notes": notes,
-        "rc_type": resolved_rc_type,
-        "vat_input": resolved_vat_input,
-        "vat_output": resolved_vat_output,
-        "vat_rate": resolved_vat_rate,
-        "vat_code": resolved_vat_code,
-        "entertainment_tip_eur": resolved_entertainment_tip,
-        "entertainment_vat_status": resolved_entertainment_vat_status,
-        "is_private_paid": 1 if is_private_paid else 0,
-        "private_classification": private_classification,
-    }
-    log_audit(
+    record_booking(
         conn,
         "expenses",
         record_id,
         "INSERT",
         record_uuid=record_uuid,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
+        tax_mode=tax_mode,
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return Expense(
         id=record_id,
@@ -728,6 +700,7 @@ def get_expense_detail(
     return row_to_expense(row)
 
 
+@booking_write
 def update_expense(
     conn: sqlite3.Connection,
     *,
@@ -745,6 +718,8 @@ def update_expense(
     receipt_name: str | None = None,
     invoice_number: str | None = None,
     notes: str | None = None,
+    reasoning: str | None = None,
+    assumptions: list[str] | None = None,
     vat: float | None = None,
     vat_rate: float | None = None,
     vat_code: str | None = None,
@@ -760,6 +735,7 @@ def update_expense(
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
     auto_commit: bool = True,
 ) -> Expense:
+    reasoning, assumptions = validate_decision(reasoning, assumptions)
     row = conn.execute(
         "SELECT * FROM expenses WHERE id = ?",
         (record_id,),
@@ -772,6 +748,46 @@ def update_expense(
         )
 
     old_data = row_to_dict(row)
+
+    # Nachträge dürfen historische Buchungswerte auch bei zwischenzeitlichem Moduswechsel erhalten.
+    if (reasoning is not None or notes is not None) and all(
+        field is None
+        for field in (
+            payment_date,
+            invoice_date,
+            date,
+            vendor,
+            category_name,
+            ledger_account_key,
+            amount_eur,
+            account,
+            foreign_amount,
+            receipt_name,
+            invoice_number,
+            vat,
+            vat_rate,
+            vat_code,
+            rc_type,
+            entertainment_tip_eur,
+            entertainment_vat_status,
+            private_paid,
+        )
+    ):
+        if notes is not None:
+            conn.execute("UPDATE expenses SET notes=? WHERE id=?", (notes, record_id))
+        record_booking(
+            conn,
+            "expenses",
+            record_id,
+            "UPDATE",
+            record_uuid=row["uuid"],
+            user=audit_user,
+            old_data=old_data,
+            reasoning=reasoning,
+            assumptions=assumptions,
+            tax_mode=tax_mode,
+        )
+        return get_expense_detail(conn, record_id)
 
     new_receipt = receipt_name if receipt_name is not None else row["receipt_name"]
     new_invoice_number = (
@@ -1139,42 +1155,18 @@ def update_expense(
 
     record_uuid = row["uuid"]
 
-    new_data = {
-        "uuid": record_uuid,
-        "receipt_name": new_receipt,
-        "payment_date": new_payment_date,
-        "invoice_date": new_invoice_date,
-        "invoice_number": new_invoice_number,
-        "vendor": new_vendor,
-        "category_id": category_id,
-        "amount_eur": new_amount,
-        "account": new_account,
-        "ledger_account": resolved_ledger_account_key,
-        "foreign_amount": new_foreign,
-        "notes": new_notes,
-        "rc_type": new_rc_type,
-        "vat_input": new_vat_input,
-        "vat_output": new_vat_output,
-        "vat_rate": new_vat_rate,
-        "vat_code": new_vat_code,
-        "entertainment_tip_eur": new_entertainment_tip,
-        "entertainment_vat_status": new_entertainment_status,
-        "is_private_paid": 1 if new_is_private_paid else 0,
-        "private_classification": new_private_classification,
-    }
-    log_audit(
+    record_booking(
         conn,
         "expenses",
         record_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data=new_data,
+        reasoning=reasoning,
+        assumptions=assumptions,
+        tax_mode=tax_mode,
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return Expense(
         id=record_id,
@@ -1205,6 +1197,7 @@ def update_expense(
     )
 
 
+@booking_write
 def delete_expense(
     conn: sqlite3.Connection,
     *,
@@ -1235,15 +1228,31 @@ def delete_expense(
     record_uuid = row["uuid"]
 
     if purge:
+        linked = conn.execute(
+            "SELECT * FROM private_transfers WHERE related_expense_id = ?", (record_id,)
+        ).fetchall()
+        conn.execute(
+            "UPDATE private_transfers SET related_expense_id=NULL WHERE related_expense_id=?",
+            (record_id,),
+        )
+        for transfer in linked:
+            record_booking(
+                conn,
+                "private_transfers",
+                transfer["id"],
+                "UPDATE",
+                record_uuid=transfer["uuid"],
+                old_data=dict(transfer),
+                user=audit_user,
+            )
         conn.execute("DELETE FROM expenses WHERE id = ?", (record_id,))
-        log_audit(
+        record_booking(
             conn,
             "expenses",
             record_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"purged": True},
             user=audit_user,
         )
     else:
@@ -1251,21 +1260,18 @@ def delete_expense(
             "UPDATE expenses SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
             (record_id,),
         )
-        log_audit(
+        record_booking(
             conn,
             "expenses",
             record_id,
             "DELETE",
             record_uuid=record_uuid,
             old_data=old_data,
-            new_data={"deleted_at": "CURRENT_TIMESTAMP"},
             user=audit_user,
         )
 
-    if auto_commit:
-        conn.commit()
 
-
+@booking_write
 def restore_expense(
     conn: sqlite3.Connection,
     *,
@@ -1297,18 +1303,14 @@ def restore_expense(
         "UPDATE expenses SET deleted_at = NULL WHERE id = ?",
         (record_id,),
     )
-    log_audit(
+    record_booking(
         conn,
         "expenses",
         record_id,
         "UPDATE",
         record_uuid=record_uuid,
         old_data=old_data,
-        new_data={"deleted_at": None},
         user=audit_user,
     )
-
-    if auto_commit:
-        conn.commit()
 
     return get_expense_detail(conn, record_id)

@@ -1,10 +1,12 @@
 import csv
+import json
 import sys
 from pathlib import Path
 
 from ..config import load_config
 from ..db import get_db_connection
 from ..importers import get_tax_config
+from ..services.decisions import STATUS_LABELS
 from ..services.eur import is_entertainment_category, is_paid_vat_category
 from ..utils import format_missing_fields
 
@@ -84,76 +86,50 @@ def cmd_incomplete_list(args):
 
     rows: list[dict] = []
 
-    if args.type in (None, "expense"):
-        query = """
-            SELECT e.id, e.payment_date, e.invoice_date, e.vendor AS party,
-                   e.category_id, c.name AS category_name,
-                   c.eur_key, e.amount_eur, e.account, e.receipt_name, e.notes,
-                   e.rc_type, e.vat_input, e.vat_output, e.entertainment_vat_status
-            FROM expenses e
-            LEFT JOIN categories c ON e.category_id = c.id
-            WHERE e.deleted_at IS NULL
-        """
-        params: list[object] = []
-        if args.year:
-            query += " AND strftime('%Y', COALESCE(e.payment_date, e.invoice_date)) = ?"
-            params.append(str(args.year))
-        query += " ORDER BY COALESCE(e.payment_date, e.invoice_date) DESC, e.id DESC"
-        expenses = conn.execute(query, params).fetchall()
-        for row in expenses:
-            missing = collect_expense_missing(row, tax_mode)
-            if missing:
-                rows.append(
-                    {
-                        "id": row["id"],
-                        "type": "expense",
-                        "payment_date": row["payment_date"],
-                        "invoice_date": row["invoice_date"],
-                        "date": row["payment_date"] or row["invoice_date"] or "",
-                        "party": row["party"],
-                        "category_name": row["category_name"],
-                        "amount_eur": row["amount_eur"],
-                        "account": row["account"],
-                        "receipt_name": row["receipt_name"],
-                        "missing_fields": missing,
-                        "notes": row["notes"],
-                    }
-                )
+    def append_row(row, kind, missing):
+        has_data_gaps = bool(missing)
+        has_reasoning_gap = row["decision_status"] != "current"
+        if not {
+            "all": has_data_gaps or has_reasoning_gap,
+            "data": has_data_gaps,
+            "reasoning": has_reasoning_gap,
+            "reasoning-only": has_reasoning_gap and not has_data_gaps,
+        }[args.missing]:
+            return
+        if has_reasoning_gap:
+            reasons = json.loads(row["decision_status_reasons"])
+            missing.append("reasoning (" + ", ".join(STATUS_LABELS[r] for r in reasons) + ")")
+        rows.append({**dict(row), "type": kind, "missing_fields": missing})
 
-    if args.type in (None, "income"):
-        query = """
-            SELECT i.id, i.payment_date, i.invoice_date, i.source AS party,
-                   i.category_id, c.name AS category_name,
-                   i.amount_eur, i.account, i.receipt_name, i.notes, i.vat_output
-            FROM income i
-            LEFT JOIN categories c ON i.category_id = c.id
-            WHERE i.deleted_at IS NULL
+    for kind, table, party, collect in (
+        ("expense", "expenses", "vendor", collect_expense_missing),
+        ("income", "income", "source", collect_income_missing),
+    ):
+        if args.type not in (None, kind):
+            continue
+        query = f"""
+            SELECT b.*, b.{party} AS party, c.name AS category_name, c.eur_key
+            FROM {table} b LEFT JOIN categories c ON b.category_id = c.id
+            WHERE b.deleted_at IS NULL
         """
         params = []
         if args.year:
-            query += " AND strftime('%Y', COALESCE(i.payment_date, i.invoice_date)) = ?"
+            query += " AND strftime('%Y', COALESCE(b.payment_date, b.invoice_date)) = ?"
             params.append(str(args.year))
-        query += " ORDER BY COALESCE(i.payment_date, i.invoice_date) DESC, i.id DESC"
-        income = conn.execute(query, params).fetchall()
-        for row in income:
-            missing = collect_income_missing(row, tax_mode)
-            if missing:
-                rows.append(
-                    {
-                        "id": row["id"],
-                        "type": "income",
-                        "payment_date": row["payment_date"],
-                        "invoice_date": row["invoice_date"],
-                        "date": row["payment_date"] or row["invoice_date"] or "",
-                        "party": row["party"],
-                        "category_name": row["category_name"],
-                        "amount_eur": row["amount_eur"],
-                        "account": row["account"],
-                        "receipt_name": row["receipt_name"],
-                        "missing_fields": missing,
-                        "notes": row["notes"],
-                    }
-                )
+        for row in conn.execute(query, params):
+            append_row(row, kind, collect(row, tax_mode))
+
+    if args.type in (None, "transfer") and args.missing != "data":
+        query = """SELECT id, date AS payment_date, NULL AS invoice_date, description AS party,
+                          NULL AS category_name, amount_eur, NULL AS account, NULL AS receipt_name,
+                          notes, decision_status, decision_status_reasons FROM private_transfers
+                   WHERE deleted_at IS NULL AND decision_status != 'current'"""
+        params = []
+        if args.year:
+            query += " AND strftime('%Y', date) = ?"
+            params.append(str(args.year))
+        for row in conn.execute(query, params):
+            append_row(row, "transfer", [])
 
     rows.sort(
         key=lambda r: (
@@ -213,14 +189,14 @@ def cmd_incomplete_list(args):
         missing = format_missing_fields(r["missing_fields"])
         amount_str = f"{r['amount_eur']:.2f}" if r["amount_eur"] is not None else ""
         print(
-            f"{r['id']:<5} {r['type']:<9} {(r['payment_date'] or ''):<12} {(r['invoice_date'] or ''):<12} {(r['party'] or '')[:18]:<18} {(r['category_name'] or '')[:22]:<22} {amount_str:>10} {missing[:25]:<25}"
+            f"{r['id']:<5} {r['type']:<9} {(r['payment_date'] or ''):<12} {(r['invoice_date'] or ''):<12} {(r['party'] or '')[:18]:<18} {(r['category_name'] or '')[:22]:<22} {amount_str:>10} {missing}"
         )
     print()
     print(
-        "Hinweis: Unvollständige Buchungen bitte per `euer update expense|income <ID>` vervollständigen."
+        "Hinweis: Unvollständige Buchungen bitte per `euer update expense|income|private-transfer <ID>` vervollständigen."
     )
     print(
         "Fehlende Felder: payment_date, invoice_date, category, receipt, vat, "
-        "entertainment_vat_status, account."
+        "entertainment_vat_status, account, rc_type, reasoning."
     )
     conn.close()

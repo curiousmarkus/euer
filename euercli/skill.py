@@ -4,8 +4,6 @@ import re
 import tomllib
 from pathlib import Path
 
-from .config import load_config
-
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
@@ -42,6 +40,8 @@ def expected_version() -> str:
 
 def skill_status() -> dict[str, str | None]:
     """Prüft Bundle und Selbstauskunft; Dateifehler bleiben als Fehler erkennbar."""
+    from .config import load_config
+
     result: dict[str, str | None] = {
         "confirmed_version": None,
         "expected_version": None,

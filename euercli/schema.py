@@ -1,4 +1,36 @@
-SCHEMA = """
+DECISION_COLUMNS = {
+    "reasoning": "TEXT",
+    "assumptions": "TEXT NOT NULL DEFAULT '[]'",
+    "decision_status": "TEXT NOT NULL DEFAULT 'missing' CHECK(decision_status IN ('missing', 'current', 'stale', 'source_changed'))",
+    "decision_status_reasons": """TEXT NOT NULL DEFAULT '["reasoning_missing"]'""",
+}
+
+_DECISION_DDL = ",\n    ".join(f"{name} {spec}" for name, spec in DECISION_COLUMNS.items())
+
+
+PRIVATE_TRANSFER_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS private_transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT UNIQUE NOT NULL,
+    date DATE NOT NULL,
+    type TEXT NOT NULL CHECK(type IN ('deposit', 'withdrawal')),
+    amount_eur REAL NOT NULL CHECK(amount_eur > 0),
+    description TEXT NOT NULL,
+    notes TEXT,
+    related_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+    {_DECISION_DDL},
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP DEFAULT NULL,
+    hash TEXT UNIQUE NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_private_transfers_date ON private_transfers(date);
+CREATE INDEX IF NOT EXISTS idx_private_transfers_type ON private_transfers(type);
+CREATE INDEX IF NOT EXISTS idx_private_transfers_related_expense ON private_transfers(related_expense_id);
+CREATE INDEX IF NOT EXISTS idx_private_transfers_deleted_at ON private_transfers(deleted_at);
+"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS categories (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     uuid TEXT UNIQUE NOT NULL,
@@ -40,6 +72,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     is_private_paid INTEGER NOT NULL DEFAULT 0 CHECK(is_private_paid IN (0, 1)),
     private_classification TEXT NOT NULL DEFAULT 'none'
         CHECK(private_classification IN ('none', 'account_rule', 'category_rule', 'manual')),
+    {_DECISION_DDL},
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP DEFAULT NULL,
     hash TEXT UNIQUE NOT NULL,
@@ -73,6 +106,7 @@ CREATE TABLE IF NOT EXISTS income (
         'output_zero_0',
         'output_tax_free_no_vorsteuer'
     )),
+    {_DECISION_DDL},
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP DEFAULT NULL,
     hash TEXT UNIQUE NOT NULL,
@@ -84,24 +118,7 @@ CREATE INDEX IF NOT EXISTS idx_income_category ON income(category_id);
 CREATE INDEX IF NOT EXISTS idx_income_deleted_at ON income(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_income_account ON income(account);
 
-CREATE TABLE IF NOT EXISTS private_transfers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    uuid TEXT UNIQUE NOT NULL,
-    date DATE NOT NULL,
-    type TEXT NOT NULL CHECK(type IN ('deposit', 'withdrawal')),
-    amount_eur REAL NOT NULL CHECK(amount_eur > 0),
-    description TEXT NOT NULL,
-    notes TEXT,
-    related_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TIMESTAMP DEFAULT NULL,
-    hash TEXT UNIQUE NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_private_transfers_date ON private_transfers(date);
-CREATE INDEX IF NOT EXISTS idx_private_transfers_type ON private_transfers(type);
-CREATE INDEX IF NOT EXISTS idx_private_transfers_related_expense ON private_transfers(related_expense_id);
-CREATE INDEX IF NOT EXISTS idx_private_transfers_deleted_at ON private_transfers(deleted_at);
+{PRIVATE_TRANSFER_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
