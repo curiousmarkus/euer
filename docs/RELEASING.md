@@ -88,6 +88,13 @@ Vor dem Erstellen eines Release-Tags müssen folgende Schritte vollständig durc
   git status -s
   ```
   Es dürfen keine ungesicherten Änderungen oder ungetrackten Dateien vorhanden sein.
+- [ ] **GitHub Free Limits & Artifact-Speicher prüfen (< 300 MB Account-Puffer):**
+  GitHub Actions Free begrenzt den Account-weiten Artifact-Speicher privater Repos (500 MB) und Actions-Minuten (2.000 gewichtete Minuten/Monat; macOS `10×`, Windows `2×`). Gelöschte Artefakte werden von GitHub erst nach 6–12 Stunden neu berechnet. Vor jedem geschützten Tag prüfen, dass keine großen Alt-Artefakte (insbesondere aus `euer-invoice` oder `homebrew-euer`) auflaufen; transiente Workflow-Artefakte erhalten kurze `retention-days` (`1–7`), dauerhafte Release-Dateien gehören als Asset in das GitHub Release.
+  ```bash
+  for r in euer euer-datev euer-invoice homebrew-euer; do
+    echo "$r: $(gh api "repos/curiousmarkus/$r/actions/artifacts?per_page=100" --jq '[.artifacts[].size_in_bytes] | add // 0') B"
+  done
+  ```
 - [ ] **Tests und Linting erfolgreich:**
   ```bash
   make lint

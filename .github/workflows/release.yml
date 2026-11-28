@@ -97,6 +97,7 @@ jobs:
         with:
           name: euer-dist
           path: dist/
+          retention-days: 7
           if-no-files-found: error
 
   verify-artifacts:
