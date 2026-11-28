@@ -454,7 +454,7 @@ Offene Change Requests werden innerhalb der jeweiligen Spec dokumentiert.
 | 027 | Separat installiertes DATEV-Subcommand | Implementiert |
 | 028 | Integritätsschutz für SQLite und Audit-Hash-Kette | Offen |
 | 029 | Zahlungskonten für Einnahmen und konsistente Kontovorgaben (gemeinsam mit DATEV Spec 001) | Implementiert |
-| 030 | [Kontobewegungen, Privatkonten und Kontenabgleich](specs/030-interne-transfers-und-kontenabgleich.md) (gemeinsam mit DATEV Spec 002) | Offen |
+| 030 | [Kontobewegungen, Privatkonten und Kontenabgleich](specs/030-interne-transfers-und-kontenabgleich.md) (für den nächsten Release mit 023 und DATEV Spec 002 eingeplant) | Implementiert |
 
 ### Agenten-Dateien und Mandantendaten
 

@@ -24,6 +24,7 @@ Wenn du eine EÜR erstellen musst, stehst du vor der Entscheidung: ein Software-
 ### ✅ Passend für die EÜR und UStVA
 * **Passend für Freiberufler und Einzelunternehmer:** Buchführung nach dem Zufluss-/Abfluss-Prinzip (§ 11 EStG) inkl. Bericht für die UStVA, ohne unnötige doppelte Buchführung oder festen Kontenrahmen.
 * **Steuerfälle unterstützt:** EÜR-Kategorien, Kleinunternehmerregelung (§ 19 UStG), Umsatzsteuer und Reverse Charge (§ 13b UStG) sind abgebildet.
+* **Kontenabgleich:** Provider-Auszahlungen als Umbuchungen erfassen und beide Wertstellungen mit Stripe- und Bankauszug abgleichen.
 * **Geordnet und nachvollziehbar:** Belege lassen sich Buchungen zuordnen; Änderungen über die CLI werden im Audit-Log festgehalten.
 
 ---

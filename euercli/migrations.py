@@ -5,7 +5,14 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .schema import DECISION_COLUMNS, PRIVATE_TRANSFER_SCHEMA, SCHEMA, SEED_CATEGORIES
+from .schema import (
+    DECISION_COLUMNS,
+    INTERNAL_TRANSFER_COLUMNS,
+    INTERNAL_TRANSFER_SCHEMA,
+    PRIVATE_TRANSFER_SCHEMA,
+    SCHEMA,
+    SEED_CATEGORIES,
+)
 from .services.eur import category_key_for_name
 
 
@@ -610,6 +617,38 @@ def _apply_011(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
 
+def _preflight_012(conn: sqlite3.Connection) -> MigrationImpact:
+    return MigrationImpact(
+        affected_count=0,
+        description=(
+            "Ergänzt interne Transfers, Konto an Privatvorgängen und "
+            "Einnahmen-Privatklassifikation (Spec 030)"
+        ),
+    )
+
+
+def _apply_012(conn: sqlite3.Connection) -> None:
+    tables = _get_tables(conn)
+    if "income" in tables:
+        inc_cols = _get_table_columns(conn, "income")
+        if "is_private_received" not in inc_cols:
+            conn.execute(
+                "ALTER TABLE income ADD COLUMN is_private_received INTEGER NOT NULL DEFAULT 0 "
+                "CHECK(is_private_received IN (0, 1))"
+            )
+        if "private_classification" not in inc_cols:
+            conn.execute(
+                "ALTER TABLE income ADD COLUMN private_classification TEXT NOT NULL DEFAULT 'none' "
+                "CHECK((private_classification = 'none' AND is_private_received = 0) OR "
+                "(private_classification = 'auto' AND is_private_received = 1))"
+            )
+    if "private_transfers" in tables:
+        priv_cols = _get_table_columns(conn, "private_transfers")
+        if "account" not in priv_cols:
+            conn.execute("ALTER TABLE private_transfers ADD COLUMN account TEXT")
+    _apply_ddl(conn, INTERNAL_TRANSFER_SCHEMA)
+
+
 # Registrierte Migrationen in sequentieller Reihenfolge
 MIGRATIONS: list[Migration] = [
     Migration(
@@ -665,6 +704,12 @@ MIGRATIONS: list[Migration] = [
     ),
     Migration(
         "011_booking_decisions", "Entscheidungsnachweise (Spec 023)", _preflight_011, _apply_011
+    ),
+    Migration(
+        "012_account_movements",
+        "Kontobewegungen, Privatkonten und Einnahmenklassifikation (Spec 030)",
+        _preflight_012,
+        _apply_012,
     ),
 ]
 
@@ -752,6 +797,17 @@ def detect_legacy_schema_state(conn: sqlite3.Connection) -> tuple[str, list[str]
     if all(DECISION_COLUMNS.keys() <= cols.keys() for cols in (exp_cols, inc_cols, private_cols)):
         satisfied.append("011_booking_decisions")
 
+    internal_cols = (
+        _get_table_columns(conn, "internal_transfers") if "internal_transfers" in tables else {}
+    )
+    if (
+        "internal_transfers" in tables
+        and INTERNAL_TRANSFER_COLUMNS <= internal_cols.keys()
+        and "account" in private_cols
+        and {"is_private_received", "private_classification"}.issubset(inc_cols)
+    ):
+        satisfied.append("012_account_movements")
+
     current_version = satisfied[-1] if satisfied else "unbekannt"
     return (f"{current_version} (abgeleitet)", satisfied)
 
@@ -781,6 +837,28 @@ def get_migration_plan(
                 raise ValueError(
                     f"Schemastand 011 unvollständig: In {table} fehlen {', '.join(sorted(missing))}."
                 )
+
+    if "012_account_movements" in applied:
+        tables = _get_tables(conn)
+        if "internal_transfers" not in tables:
+            raise ValueError("Schemastand 012 unvollständig: Tabelle internal_transfers fehlt.")
+        missing_int = (
+            INTERNAL_TRANSFER_COLUMNS - _get_table_columns(conn, "internal_transfers").keys()
+        )
+        if missing_int:
+            raise ValueError(
+                "Schemastand 012 unvollständig: In internal_transfers fehlen "
+                f"{', '.join(sorted(missing_int))}."
+            )
+        if "account" not in _get_table_columns(conn, "private_transfers"):
+            raise ValueError("Schemastand 012 unvollständig: private_transfers.account fehlt.")
+        missing_inc = {"is_private_received", "private_classification"} - _get_table_columns(
+            conn, "income"
+        ).keys()
+        if missing_inc:
+            raise ValueError(
+                f"Schemastand 012 unvollständig: In income fehlen {', '.join(sorted(missing_inc))}."
+            )
 
     legacy_stamps: list[str] = []
     if not applied:

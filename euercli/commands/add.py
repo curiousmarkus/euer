@@ -18,6 +18,7 @@ from ..services.errors import ValidationError
 from ..services.eur import is_entertainment_category
 from ..services.expenses import create_expense
 from ..services.income import create_income
+from ..services.internal_transfers import create_internal_transfer
 from ..services.private_transfers import create_private_transfer
 from ..services.validation import validate_date_plausibility
 from ..utils import format_amount, normalize_cli_rc_type
@@ -199,6 +200,7 @@ def cmd_add_income(args):
         conn.close()
         sys.exit(1)
 
+    warnings: list[str] = []
     try:
         income = create_income(
             conn,
@@ -226,6 +228,7 @@ def cmd_add_income(args):
             force=getattr(args, "force", False),
             allow_duplicate=getattr(args, "allow_duplicate", False),
             amount_threshold=get_amount_threshold(config),
+            warnings_out=warnings,
         )
     except ValidationError as exc:
         if exc.code == "category_not_found" and args.category:
@@ -248,6 +251,8 @@ def cmd_add_income(args):
         sys.exit(1)
 
     conn.close()
+    for warning in warnings:
+        print(f"Warnung: {warning}", file=sys.stderr)
     warn_unusual_date_order(income.payment_date, income.invoice_date)
     for w in validate_date_plausibility(
         payment_date=income.payment_date,
@@ -260,6 +265,11 @@ def cmd_add_income(args):
     print(
         f"Einnahme #{income.id} hinzugefügt: {income.source} {format_amount(income.amount_eur)} EUR{vat_info}"
     )
+    if income.is_private_received and income.payment_date:
+        print(
+            f"  Hinweis: Privat vereinnahmt ({income.account}); abgeleitete Privatentnahme "
+            f"{format_amount(income.amount_eur)} EUR am {income.payment_date}."
+        )
 
     warn_missing_receipt(
         income.receipt_name,
@@ -274,14 +284,16 @@ def _cmd_add_private_transfer(args, *, transfer_type: str) -> None:
     conn = get_db_connection(db_path)
     config = load_config()
     audit_user = get_audit_user(config)
-
     try:
+        private_accounts = get_private_accounts(config)
         transfer = create_private_transfer(
             conn,
             date=args.date,
             transfer_type=transfer_type,
             amount_eur=args.amount,
             description=args.description,
+            account=getattr(args, "account", None),
+            private_accounts=private_accounts,
             notes=args.notes,
             reasoning=args.reasoning,
             assumptions=args.assumptions,
@@ -318,3 +330,36 @@ def cmd_add_private_deposit(args):
 def cmd_add_private_withdrawal(args):
     """Fügt eine direkte Privatentnahme hinzu."""
     _cmd_add_private_transfer(args, transfer_type="withdrawal")
+
+
+def cmd_add_transfer(args):
+    """Fügt einen internen Transfer zwischen zwei Betriebskonten hinzu."""
+    db_path = Path(args.db)
+    conn = get_db_connection(db_path)
+    config = load_config()
+    audit_user = get_audit_user(config)
+    try:
+        private_accounts = get_private_accounts(config)
+        transfer = create_internal_transfer(
+            conn,
+            source_account=args.source_account,
+            target_account=args.target_account,
+            amount_eur=args.amount,
+            source_date=args.source_date,
+            target_date=args.target_date,
+            reference=args.reference,
+            fee_expense_id=args.fee_expense_id,
+            notes=args.notes,
+            private_accounts=private_accounts,
+            audit_user=audit_user,
+        )
+    except ValidationError as exc:
+        print(f"Fehler: {exc.message}", file=sys.stderr)
+        conn.close()
+        sys.exit(1)
+
+    conn.close()
+    print(
+        f"Transfer #{transfer.id} hinzugefügt ({transfer.status}): "
+        f"{transfer.source_account} -> {transfer.target_account} {format_amount(transfer.amount_eur)} EUR"
+    )

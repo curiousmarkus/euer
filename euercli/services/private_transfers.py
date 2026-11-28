@@ -2,16 +2,23 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from decimal import Decimal
 
 from ..db import row_to_dict
 from ..utils import compute_hash
 from .decisions import booking_write, record_booking, validate_decision
 from .errors import RecordNotFoundError, ValidationError
 from .expenses import row_to_expense
-from .models import Expense, PrivateTransfer
-from .utils import get_optional
+from .income import row_to_income
+from .models import Expense, Income, PrivateTransfer
+from .utils import get_optional, validate_business_account
 
 UNSET = object()
+CENT = Decimal("0.01")
+
+
+def _dec(value: object) -> Decimal:
+    return Decimal(str(value or 0)).quantize(CENT)
 
 
 def _row_to_private_transfer(row: sqlite3.Row) -> PrivateTransfer:
@@ -22,6 +29,7 @@ def _row_to_private_transfer(row: sqlite3.Row) -> PrivateTransfer:
         type=row["type"],
         amount_eur=row["amount_eur"],
         description=row["description"],
+        account=get_optional(row, "account"),
         notes=get_optional(row, "notes"),
         related_expense_id=get_optional(row, "related_expense_id"),
         hash=get_optional(row, "hash"),
@@ -37,6 +45,8 @@ def create_private_transfer(
     transfer_type: str,
     amount_eur: float,
     description: str,
+    account: str | None = None,
+    private_accounts: list[str] | None = None,
     notes: str | None = None,
     reasoning: str | None = None,
     assumptions: list[str] | None = None,
@@ -61,6 +71,13 @@ def create_private_transfer(
             "Beschreibung darf nicht leer sein.",
             code="invalid_description",
         )
+
+    resolved_account = validate_business_account(
+        account,
+        private_accounts,
+        field_label="Konto",
+        required=False,
+    )
 
     if related_expense_id is not None:
         expense = conn.execute(
@@ -89,14 +106,15 @@ def create_private_transfer(
     record_uuid = str(uuid.uuid4())
     cursor = conn.execute(
         """INSERT INTO private_transfers
-           (uuid, date, type, amount_eur, description, notes, related_expense_id, hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           (uuid, date, type, amount_eur, description, account, notes, related_expense_id, hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             record_uuid,
             date,
             transfer_type,
             amount_eur,
             description,
+            resolved_account,
             notes,
             related_expense_id,
             tx_hash,
@@ -123,6 +141,7 @@ def create_private_transfer(
         type=transfer_type,
         amount_eur=amount_eur,
         description=description,
+        account=resolved_account,
         notes=notes,
         related_expense_id=related_expense_id,
         hash=tx_hash,
@@ -138,7 +157,7 @@ def get_private_transfer_list(
     trash_only: bool = False,
 ) -> list[PrivateTransfer]:
     query = """
-        SELECT id, uuid, date, type, amount_eur, description, notes, related_expense_id, hash, deleted_at
+        SELECT id, uuid, date, type, amount_eur, description, account, notes, related_expense_id, hash, deleted_at
         FROM private_transfers
         WHERE 1=1
     """
@@ -167,7 +186,7 @@ def get_private_transfer_by_id(
     transfer_id: int,
     include_deleted: bool = False,
 ) -> PrivateTransfer:
-    query = """SELECT id, uuid, date, type, amount_eur, description, notes, related_expense_id, hash, deleted_at
+    query = """SELECT id, uuid, date, type, amount_eur, description, account, notes, related_expense_id, hash, deleted_at
            FROM private_transfers WHERE id = ?"""
     if not include_deleted:
         query += " AND deleted_at IS NULL"
@@ -190,6 +209,8 @@ def update_private_transfer(
     date: str | None = None,
     amount_eur: float | None = None,
     description: str | None = None,
+    account: str | None | object = UNSET,
+    private_accounts: list[str] | None = None,
     notes: str | None = None,
     reasoning: str | None = None,
     assumptions: list[str] | None = None,
@@ -213,6 +234,15 @@ def update_private_transfer(
     new_date = date if date else row["date"]
     new_amount = amount_eur if amount_eur is not None else row["amount_eur"]
     new_description = description if description is not None else row["description"]
+    if account is UNSET:
+        new_account = get_optional(row, "account")
+    else:
+        new_account = validate_business_account(
+            account,  # type: ignore[arg-type]
+            private_accounts,
+            field_label="Konto",
+            required=False,
+        )
     new_notes = notes if notes is not None else row["notes"]
     if related_expense_id is UNSET:
         new_related_expense_id = row["related_expense_id"]
@@ -258,12 +288,13 @@ def update_private_transfer(
 
     conn.execute(
         """UPDATE private_transfers SET
-           date = ?, amount_eur = ?, description = ?, notes = ?, related_expense_id = ?, hash = ?
+           date = ?, amount_eur = ?, description = ?, account = ?, notes = ?, related_expense_id = ?, hash = ?
            WHERE id = ?""",
         (
             new_date,
             new_amount,
             new_description,
+            new_account,
             new_notes,
             new_related_expense_id,
             new_hash,
@@ -291,6 +322,7 @@ def update_private_transfer(
         type=row["type"],
         amount_eur=new_amount,
         description=str(new_description),
+        account=new_account,
         notes=new_notes,
         related_expense_id=new_related_expense_id,
         hash=new_hash,
@@ -416,18 +448,50 @@ def get_private_paid_expenses(
         FROM expenses e
         LEFT JOIN categories c ON e.category_id = c.id
         WHERE e.is_private_paid = 1
+          AND e.payment_date IS NOT NULL
           AND e.deleted_at IS NULL
     """
     params: list[object] = []
 
     if year:
-        query += " AND strftime('%Y', COALESCE(e.payment_date, e.invoice_date)) = ?"
+        query += " AND strftime('%Y', e.payment_date) = ?"
         params.append(str(year))
 
-    query += " ORDER BY COALESCE(e.payment_date, e.invoice_date) DESC, e.id DESC"
+    query += " ORDER BY e.payment_date DESC, e.id DESC"
 
     rows = conn.execute(query, params).fetchall()
     return [row_to_expense(row) for row in rows]
+
+
+def get_private_received_income(
+    conn: sqlite3.Connection,
+    *,
+    year: int | None = None,
+) -> list[Income]:
+    query = """
+        SELECT i.id, i.uuid, i.payment_date, i.invoice_date, i.source, i.category_id,
+               c.name as category_name,
+               c.eur_key as category_eur_key,
+               i.amount_eur, i.account, i.ledger_account, i.receipt_name, i.invoice_number,
+               i.foreign_amount, i.notes, i.vat_output, i.vat_rate, i.vat_code,
+               i.is_private_received, i.private_classification, i.hash,
+               i.deleted_at
+        FROM income i
+        LEFT JOIN categories c ON i.category_id = c.id
+        WHERE i.is_private_received = 1
+          AND i.payment_date IS NOT NULL
+          AND i.deleted_at IS NULL
+    """
+    params: list[object] = []
+
+    if year:
+        query += " AND strftime('%Y', i.payment_date) = ?"
+        params.append(str(year))
+
+    query += " ORDER BY i.payment_date DESC, i.id DESC"
+
+    rows = conn.execute(query, params).fetchall()
+    return [row_to_income(row) for row in rows]
 
 
 def get_private_summary(
@@ -435,33 +499,60 @@ def get_private_summary(
     *,
     year: int,
 ) -> dict:
-    direct = conn.execute(
-        """SELECT
-               SUM(CASE WHEN type = 'deposit' THEN amount_eur ELSE 0 END) AS deposits_direct,
-               SUM(CASE WHEN type = 'withdrawal' THEN amount_eur ELSE 0 END) AS withdrawals_total
+    direct_dep_rows = conn.execute(
+        """SELECT amount_eur
            FROM private_transfers
-           WHERE strftime('%Y', date) = ?
+           WHERE type = 'deposit'
+             AND strftime('%Y', date) = ?
              AND deleted_at IS NULL""",
         (str(year),),
-    ).fetchone()
-
-    sacheinlagen = conn.execute(
-        """SELECT SUM(ABS(amount_eur)) AS deposits_private_paid
+    ).fetchall()
+    direct_wdr_rows = conn.execute(
+        """SELECT amount_eur
+           FROM private_transfers
+           WHERE type = 'withdrawal'
+             AND strftime('%Y', date) = ?
+             AND deleted_at IS NULL""",
+        (str(year),),
+    ).fetchall()
+    exp_rows = conn.execute(
+        """SELECT amount_eur
            FROM expenses
            WHERE is_private_paid = 1
-             AND strftime('%Y', COALESCE(payment_date, invoice_date)) = ?
+             AND payment_date IS NOT NULL
+             AND strftime('%Y', payment_date) = ?
              AND deleted_at IS NULL""",
         (str(year),),
-    ).fetchone()
+    ).fetchall()
+    inc_rows = conn.execute(
+        """SELECT amount_eur
+           FROM income
+           WHERE is_private_received = 1
+             AND payment_date IS NOT NULL
+             AND strftime('%Y', payment_date) = ?
+             AND deleted_at IS NULL""",
+        (str(year),),
+    ).fetchall()
 
-    deposits_direct = (direct["deposits_direct"] if direct else 0.0) or 0.0
-    withdrawals_total = (direct["withdrawals_total"] if direct else 0.0) or 0.0
-    deposits_sacheinlagen = (sacheinlagen["deposits_private_paid"] if sacheinlagen else 0.0) or 0.0
+    deposits_direct = sum((_dec(r["amount_eur"]) for r in direct_dep_rows), Decimal("0.00"))
+    deposits_sacheinlagen = sum((-_dec(r["amount_eur"]) for r in exp_rows), Decimal("0.00"))
+    withdrawals_direct = sum((_dec(r["amount_eur"]) for r in direct_wdr_rows), Decimal("0.00"))
+    withdrawals_private_received = sum((_dec(r["amount_eur"]) for r in inc_rows), Decimal("0.00"))
+
+    deposits_total = deposits_direct + deposits_sacheinlagen
+    withdrawals_total = withdrawals_direct + withdrawals_private_received
+    balance = deposits_total - withdrawals_total
 
     return {
-        "deposits_direct": deposits_direct,
-        "deposits_private_paid": deposits_sacheinlagen,
-        "deposits_total": deposits_direct + deposits_sacheinlagen,
-        "withdrawals_total": withdrawals_total,
-        "balance": (deposits_direct + deposits_sacheinlagen) - withdrawals_total,
+        "deposits_direct": float(deposits_direct),
+        "deposits_direct_count": len(direct_dep_rows),
+        "deposits_private_paid": float(deposits_sacheinlagen),
+        "deposits_private_paid_count": len(exp_rows),
+        "deposits_total": float(deposits_total),
+        "withdrawals_direct": float(withdrawals_direct),
+        "withdrawals_direct_count": len(direct_wdr_rows),
+        "withdrawals_private_received": float(withdrawals_private_received),
+        "withdrawals_private_received_count": len(inc_rows),
+        "withdrawals_total": float(withdrawals_total),
+        "balance": float(balance),
     }

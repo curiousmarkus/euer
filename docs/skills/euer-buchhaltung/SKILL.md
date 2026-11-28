@@ -62,8 +62,11 @@ den Nutzer; `--ignore-skill-version` ermöglicht einen einzelnen CLI-Aufruf.
    Rechnungs- und Wertstellungsdatum können verschieden sein. Teilzahlungen,
    Gebühren, Sammelposten und unklare Zuordnungen klären statt sie ungefähr
    zu matchen.
-3. Klassifiziere geklärte Zahlungen als Ausgabe, Einnahme oder Privatvorgang.
-   Für größere Mengen ist CSV-/JSONL-Import möglich; prüfe zuvor
+3. Klassifiziere geklärte Zahlungen als Ausgabe, Einnahme, Privatvorgang oder
+   internen Kontotransfer (`euer add transfer` / `type="transfer"`). Auszahlungen
+   zwischen eigenen Geschäftskonten (z. B. Stripe → Giro) bleiben EÜR-neutral;
+   Gebühren auf Providerkonten werden nach Wertstellung gebucht und per Sammelrechnung
+   ergänzt. Für größere Mengen ist CSV-/JSONL-Import möglich; prüfe zuvor
    `euer import --schema` und kontrolliere danach das Ergebnis. Identische Zeilen
    werden als getrennte Vorkommen erhalten: Prüfe vorab, ob jede Zeile eine
    eigene Zahlung belegt. Ergänze bei mehrdeutiger Duplikatzuordnung das belegte
@@ -103,9 +106,9 @@ Belege und dokumentiere bei der Ergänzung, was du heute nachvollziehen kannst.
    Vorgänge zu; buche nur nach belegter Prüfung noch nicht erfasste Vorgänge.
    Werte Warnungen und Exit-Code 2 als offenen Prüfbedarf aus. Ergänze nur
    gesicherte Angaben und lass ungeklärte Fälle sichtbar.
-2. Vergleiche Buchungen erneut mit dem Kontoauszug. Prüfe bei Bedarf `summary`,
-   `private-summary` und `vat-report`; letzterer ist ein Arbeitsbericht und
-   keine automatische Steuerabgabe.
+2. Vergleiche Buchungen und Kontensalden (`euer reconcile account KONTO --year YYYY`)
+   erneut mit dem Kontoauszug. Prüfe bei Bedarf `summary`, `private-summary` und
+   `vat-report`; letzterer ist ein Arbeitsbericht und keine automatische Steuerabgabe.
 3. Berichte dem Nutzer erfasste Vorgänge, Zuordnungen, fehlende Belege und
    Rückfragen; nach Massenoperationen auch Anzahl und Gesamtsumme.
 4. Ergibt sich eine wiederkehrende Regel, schlage eine konkrete Ergänzung des

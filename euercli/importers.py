@@ -46,7 +46,7 @@ def normalize_category_name(value: object) -> str | None:
 
 
 def parse_import_type(value: object) -> str | None:
-    """Normalisiert Typ-Angaben auf 'expense' oder 'income'."""
+    """Normalisiert Typ-Angaben auf 'expense', 'income' oder 'transfer'."""
     if value is None:
         return None
     text = str(value).strip().lower()
@@ -64,6 +64,11 @@ def parse_import_type(value: object) -> str | None:
         "credit": "income",
         "inflow": "income",
         "incoming": "income",
+        "transfer": "transfer",
+        "umbuchung": "transfer",
+        "umbuchungen": "transfer",
+        "internal_transfer": "transfer",
+        "internal-transfer": "transfer",
     }
     return mapping.get(text)
 
@@ -106,6 +111,32 @@ def parse_vat_rate(value: object | None) -> float | None:
     return parse_amount(text)
 
 
+def _has_row_key(row: dict, key: str) -> bool:
+    return key in row or f"\ufeff{key}" in row
+
+
+def _collect_alias_conflicts(row: dict, groups: list[tuple[str, tuple[str, ...]]]) -> list[str]:
+    conflicts: list[str] = []
+    for label, keys in groups:
+        seen_values: list[str] = []
+        for key in keys:
+            val = get_row_value(row, key)
+            if val is None:
+                continue
+            if label == "amount_eur":
+                parsed = parse_amount(val)
+                text = f"{parsed:.6f}" if parsed is not None else str(val).strip()
+            elif label in ("source_account", "target_account", "type"):
+                text = str(val).strip().lower()
+            else:
+                text = str(val).strip()
+            if text and text not in seen_values:
+                seen_values.append(text)
+        if len(seen_values) > 1:
+            conflicts.append(f"conflicting_{label}")
+    return conflicts
+
+
 def normalize_import_row(row: dict) -> dict:
     """Normalisiert Importzeile auf kanonische Keys."""
     raw_type = get_row_value(row, "type", "kind", "direction", "Typ")
@@ -116,11 +147,20 @@ def normalize_import_row(row: dict) -> dict:
     row_type = parse_import_type(raw_type) if has_explicit_type else None
     invalid_type = has_explicit_type and row_type is None
 
-    if not has_explicit_type and amount is not None:
-        if amount < 0:
-            row_type = "expense"
-        elif amount > 0:
+    has_quelle_header = _has_row_key(row, "Quelle") and not _has_row_key(row, "Lieferant")
+    has_private_income_cols = _has_row_key(row, "is_private_received") or _has_row_key(
+        row, "private_classification"
+    )
+    if not has_explicit_type:
+        if has_quelle_header and (
+            get_row_value(row, "Quelle") is not None or has_private_income_cols
+        ):
             row_type = "income"
+        elif amount is not None:
+            if amount < 0:
+                row_type = "expense"
+            elif amount > 0:
+                row_type = "income"
 
     category_value = get_row_value(row, "category", "category_name", "Kategorie")
 
@@ -139,6 +179,22 @@ def normalize_import_row(row: dict) -> dict:
         "Rechnungsdatum",
         "Rechnung",
         "invoice",
+    )
+    source_date = get_row_value(
+        row,
+        "source_date",
+        "payment_date",
+        "value_date",
+        "date",
+        "Datum",
+        "Wertstellung",
+        "Wertstellungsdatum",
+    )
+    target_date = get_row_value(
+        row,
+        "target_date",
+        "Ziel-Datum",
+        "Zielwertstellung",
     )
     rc_jurisdiction_value = get_row_value(
         row,
@@ -167,13 +223,40 @@ def normalize_import_row(row: dict) -> dict:
         "Bewirtung Vorsteuerstatus",
     )
 
+    alias_conflicts = _collect_alias_conflicts(
+        row,
+        [
+            ("type", ("type", "kind", "direction", "Typ")),
+            ("amount_eur", ("amount_eur", "amount", "EUR", "Betrag", "Betrag in EUR")),
+            ("source_account", ("source_account", "account", "Quellkonto", "Konto")),
+            ("target_account", ("target_account", "Zielkonto")),
+            (
+                "source_date",
+                (
+                    "source_date",
+                    "payment_date",
+                    "value_date",
+                    "date",
+                    "Datum",
+                    "Wertstellung",
+                    "Wertstellungsdatum",
+                ),
+            ),
+            ("target_date", ("target_date", "Ziel-Datum", "Zielwertstellung")),
+            ("reference", ("reference", "Referenz")),
+        ],
+    )
+
     return {
         "type": row_type,
         "invalid_type": invalid_type,
         "raw_type": raw_type,
+        "alias_conflicts": alias_conflicts,
         "date": payment_date,
         "payment_date": payment_date,
         "invoice_date": invoice_date,
+        "source_date": source_date,
+        "target_date": target_date,
         "party": get_row_value(
             row,
             "party",
@@ -186,7 +269,16 @@ def normalize_import_row(row: dict) -> dict:
         ),
         "category": normalize_category_name(category_value),
         "amount_eur": amount,
+        "amount_raw": amount_value,
         "account": get_row_value(row, "account", "Konto"),
+        "source_account": get_row_value(row, "source_account", "account", "Quellkonto", "Konto"),
+        "target_account": get_row_value(row, "target_account", "Zielkonto"),
+        "reference": get_row_value(row, "reference", "Referenz"),
+        "transfer_id_raw": get_row_value(row, "transfer_id"),
+        "uuid_raw": get_row_value(row, "uuid"),
+        "fee_expense_id_raw": get_row_value(row, "fee_expense_id"),
+        "fee_expense_uuid_raw": get_row_value(row, "fee_expense_uuid"),
+        "status_raw": get_row_value(row, "status"),
         "ledger_account": get_row_value(
             row,
             "ledger_account",
@@ -204,6 +296,8 @@ def normalize_import_row(row: dict) -> dict:
         "rc_raw": rc_value,
         "rc_jurisdiction_raw": rc_jurisdiction_value,
         "private_paid": parse_bool(get_row_value(row, "private_paid", "Privat bezahlt")),
+        "is_private_received_raw": get_row_value(row, "is_private_received"),
+        "private_classification_raw": get_row_value(row, "private_classification"),
         "vat_input": parse_amount(get_row_value(row, "vat_input", "Vorsteuer", "USt-VA")),
         "entertainment_tip_eur": parse_amount(entertainment_tip_raw),
         "entertainment_tip_raw": entertainment_tip_raw,

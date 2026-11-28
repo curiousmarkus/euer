@@ -300,7 +300,7 @@ category = "Laufende EDV-Kosten"
         res = self.run_cli(["list", "income"])
         self.assertNotEqual(res.returncode, 0)
         self.assertIn(
-            "Schemastand '009_invoice_number', erforderlich ist '011_booking_decisions'", res.stderr
+            f"Schemastand '009_invoice_number', erforderlich ist '{MIGRATIONS[-1].id}'", res.stderr
         )
         self.assertIn("Bitte 'euer init' ausführen", res.stderr)
 
@@ -365,9 +365,28 @@ category = "Laufende EDV-Kosten"
     def test_empty_private_list_remains_compatible(self):
         self.write_config("[accounts]\nprivate = []\n")
         self.add_income(account="bank").check_returncode()
-        result = self.add_income(account="privat")
+        inc = self.add_income(source="Privatkunde", account="privat")
+        self.assertEqual(inc.returncode, 0, inc.stderr)
+        q = self.run_cli(
+            ["query", "SELECT is_private_received FROM income WHERE id = 2"], check=True
+        )
+        self.assertEqual(self.parse_csv(q.stdout)[1][0], "1")
+        result = self.run_cli(
+            [
+                "add",
+                "transfer",
+                "--from",
+                "bank",
+                "--to",
+                "privat",
+                "--amount",
+                "10",
+                "--date",
+                "2026-01-20",
+            ]
+        )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Privatkonten", result.stderr)
+        self.assertIn("Privatkonto", result.stderr)
 
 
 if __name__ == "__main__":

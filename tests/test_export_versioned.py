@@ -65,7 +65,7 @@ class VersionedExportTestCase(BaseCLITestCase):
         self.assertEqual(64, len(manifest["database"]["snapshot_sha256"]))
 
         files = manifest["files"]
-        self.assertEqual(4, len(files))
+        self.assertEqual(5, len(files))
 
         names = {f["relative_path"] for f in files}
         expected_names = {
@@ -73,6 +73,7 @@ class VersionedExportTestCase(BaseCLITestCase):
             "EÜR_2026_Einnahmen.csv",
             "EÜR_2026_PrivateTransfers.csv",
             "EÜR_2026_Sacheinlagen.csv",
+            "EÜR_2026_Umbuchungen.csv",
         }
         self.assertEqual(expected_names, names)
 
@@ -278,6 +279,23 @@ class VersionedExportTestCase(BaseCLITestCase):
 
         self.add_expense(vendor="XLSX Vendor", amount="-120.00")
         self.add_income(source="Client B", amount="300.00")
+        self.run_cli(
+            [
+                "add",
+                "transfer",
+                "--from",
+                "stripe",
+                "--to",
+                "giro",
+                "--amount",
+                "24.50",
+                "--date",
+                "2025-12-31",
+                "--target-date",
+                "2026-01-02",
+            ],
+            check=True,
+        )
 
         self.run_cli(
             [
@@ -304,6 +322,16 @@ class VersionedExportTestCase(BaseCLITestCase):
             path = folder / f["relative_path"]
             self.assertTrue(path.exists())
             self.assertEqual(path.stat().st_size, f["size_bytes"])
+
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(folder / "EÜR_2026_Privatvorgaenge.xlsx", read_only=True)
+        try:
+            _, cells = workbook["Umbuchungen"].values
+            values = {str(value)[:10] for value in cells}
+            self.assertTrue({"2025-12-31", "2026-01-02", "giro", "stripe"} <= values)
+        finally:
+            workbook.close()
 
         # Auch --verify muss für XLSX erfolgreich sein
         res = self.run_cli(["export", "--verify", str(folder)], check=True)

@@ -103,8 +103,9 @@ offen; optionale Lieferanten-Mappings oder SKR-Nummern blockieren keine erste Bu
   Geldtransfers zwischen betrieblichen Finanzkonten behandeln — keinesfalls erneut als Einnahmen erfassen.
 - Privat bezahlte Betriebsausgaben und dafür verwendete Kennungen erfassen,
   beispielsweise `p-giro`. Ausschließlich echte private Kennungen in
-  `accounts.private` (strikt als Liste von Strings) konfigurieren. Einnahmen
-  auf Privatkonten werden von `euer` abgewiesen. Nach Ausgleichsüberweisungen
+  `accounts.private` (strikt als Liste von Strings) konfigurieren. Betriebliche Einnahmen
+  auf Privatkonten mit dem tatsächlichen Konto erfassen. Eine spätere Weiterleitung
+  als Privateinlage auf das betriebliche Zielkonto buchen. Nach Ausgleichsüberweisungen
   fragen, um doppelte Kosten zu vermeiden.
 - Bei gemischter Nutzung vereinbarte betriebliche Anteile und ihre Grundlage
   dokumentieren. Keine pauschalen Prozentsätze als bestätigte Regeln übernehmen.

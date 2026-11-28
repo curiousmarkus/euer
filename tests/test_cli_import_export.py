@@ -9,6 +9,37 @@ from tests.cli_test_base import BaseCLITestCase
 
 
 class CLIImportExportTestCase(BaseCLITestCase):
+    def test_private_export_keeps_signed_income_with_source_and_account(self):
+        self.add_income(source="Korrektur", amount="-19", account="privat").check_returncode()
+        self.run_cli(
+            [
+                "add",
+                "private-deposit",
+                "--amount",
+                "20",
+                "--date",
+                "2026-01-12",
+                "--description",
+                "Einlage",
+                "--account",
+                "giro",
+            ],
+            check=True,
+        )
+        output = self.root / "private-export"
+        self.run_cli(["export", "--output", str(output), "--year", "2026"], check=True)
+        with (output / "EÜR_2026_PrivateTransfers.csv").open(
+            encoding="utf-8-sig", newline=""
+        ) as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertCountEqual(
+            [(r["source"], r["Typ"], r["EUR"], r["Konto"]) for r in rows],
+            [
+                ("direct", "deposit", "20.00", "giro"),
+                ("income:1", "withdrawal", "-19.00", "privat"),
+            ],
+        )
+
     def test_export_csv(self):
         self.write_config(
             """
@@ -51,15 +82,17 @@ account_number = "8400"
             for line in result.stdout.splitlines()
             if line.startswith("Exportiert: ")
         ]
-        self.assertEqual(len(exported), 4)
+        self.assertEqual(len(exported), 5)
         exp_file = Path(exported[0])
         inc_file = Path(exported[1])
         private_file = Path(exported[2])
         sache_file = Path(exported[3])
+        transfer_file = Path(exported[4])
         self.assertTrue(exp_file.exists())
         self.assertTrue(inc_file.exists())
         self.assertTrue(private_file.exists())
         self.assertTrue(sache_file.exists())
+        self.assertTrue(transfer_file.exists())
 
         exp_header = exp_file.read_text(encoding="utf-8-sig").splitlines()[0]
         inc_header = inc_file.read_text(encoding="utf-8-sig").splitlines()[0]
@@ -134,7 +167,7 @@ account_number = "8400"
             for line in result.stdout.splitlines()
             if line.startswith("Exportiert: ")
         ]
-        self.assertEqual(len(exported), 4)
+        self.assertEqual(len(exported), 5)
         exp_file = Path(exported[0])
         inc_file = Path(exported[1])
         private_file = Path(exported[2])
@@ -382,7 +415,7 @@ account_number = "4940"
         q2 = self.run_cli(["query", "SELECT account FROM income WHERE id = 2"], check=True)
         self.assertEqual(self.parse_csv(q2.stdout)[1][0], "girokonto")
 
-    def test_import_income_rejects_private_account(self):
+    def test_import_income_classifies_private_account(self):
         import_file = self.root / "import_income_priv.csv"
         import_file.write_text(
             "\n".join(
@@ -395,14 +428,17 @@ account_number = "4940"
             encoding="utf-8",
         )
         result = self.run_cli(["import", "--file", str(import_file), "--format", "csv"])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Import abgebrochen", result.stderr)
-        self.assertIn("Einnahmen auf Privatkonten", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        booking = self.run_cli(
+            ["query", "SELECT account, is_private_received, private_classification FROM income"],
+            check=True,
+        )
+        self.assertEqual(self.parse_csv(booking.stdout)[1:], [["privat", "1", "auto"]])
 
-    def test_import_rejects_explicit_unknown_type_like_transfer(self):
+    def test_import_rejects_explicit_unknown_type(self):
         import_file = self.root / "import_transfer.jsonl"
         import_file.write_text(
-            '{"type": "transfer", "amount_eur": 290.0, "account": "g-n26", "party": "Stripe Payout", "date": "2026-03-01"}\n',
+            '{"type": "unbekannte-buchungsart", "amount_eur": 290.0, "account": "g-n26", "party": "Stripe Payout", "date": "2026-03-01"}\n',
             encoding="utf-8",
         )
         result = self.run_cli(["import", "--file", str(import_file), "--format", "jsonl"])
@@ -513,8 +549,8 @@ account_number = "4940"
         import_file.write_text(
             "\n".join(
                 [
-                    "type,date,party,category,amount_eur,account",
-                    "income,2026-02-01,Kunde A,Umsatzsteuerpflichtige Betriebseinnahmen,100.00,privat",
+                    "type,date,party,category,amount_eur,account,is_private_received,private_classification",
+                    "income,2026-02-01,Kunde A,Umsatzsteuerpflichtige Betriebseinnahmen,100.00,bank,1,auto",
                 ]
             )
             + "\n",
@@ -522,8 +558,8 @@ account_number = "4940"
         )
         result = self.run_cli(["import", "--file", str(import_file), "--format", "csv"])
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Import abgebrochen in Zeile 1", result.stderr)
-        self.assertIn("Einnahmen auf Privatkonten", result.stderr)
+        self.assertIn("Zeile 1", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
         q_inc_after = self.run_cli(["query", "SELECT COUNT(*) FROM income"], check=True)
         self.assertEqual(self.parse_csv(q_inc_after.stdout)[1][0], "1")

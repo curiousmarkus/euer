@@ -16,6 +16,8 @@ from ..services.errors import RecordNotFoundError, ValidationError
 from ..services.eur import is_entertainment_category
 from ..services.expenses import update_expense
 from ..services.income import update_income
+from ..services.internal_transfers import UNSET as TRANSFER_UNSET
+from ..services.internal_transfers import update_internal_transfer
 from ..services.private_transfers import UNSET, update_private_transfer
 from ..services.validation import validate_date_plausibility
 from ..utils import normalize_cli_rc_type
@@ -142,6 +144,7 @@ def cmd_update_income(args):
         conn.close()
         sys.exit(1)
 
+    warnings: list[str] = []
     try:
         income = update_income(
             conn,
@@ -168,7 +171,9 @@ def cmd_update_income(args):
             audit_user=audit_user,
             force=getattr(args, "force", False),
             allow_duplicate=getattr(args, "allow_duplicate", False),
+            clear_payment_date=bool(getattr(args, "clear_payment_date", False)),
             amount_threshold=get_amount_threshold(config),
+            warnings_out=warnings,
         )
     except RecordNotFoundError:
         print(f"Fehler: Einnahme #{args.id} nicht gefunden.", file=sys.stderr)
@@ -184,6 +189,8 @@ def cmd_update_income(args):
         sys.exit(1)
 
     conn.close()
+    for warning in warnings:
+        print(f"Warnung: {warning}", file=sys.stderr)
     warn_unusual_date_order(income.payment_date, income.invoice_date)
     for w in validate_date_plausibility(
         payment_date=income.payment_date,
@@ -192,6 +199,11 @@ def cmd_update_income(args):
         print(f"Warnung: {w}", file=sys.stderr)
 
     print(f"Einnahme #{args.id} aktualisiert.")
+    if income.is_private_received and income.payment_date:
+        print(
+            f"  Hinweis: Privat vereinnahmt ({income.account}); abgeleitete Privatentnahme "
+            f"{income.amount_eur:.2f} EUR am {income.payment_date}."
+        )
 
     warn_missing_receipt(
         income.receipt_name,
@@ -213,13 +225,22 @@ def cmd_update_private_transfer(args):
     elif args.related_expense_id is not None:
         related_expense_id = args.related_expense_id
 
+    account_val: str | None | object = UNSET
+    if getattr(args, "clear_account", False):
+        account_val = None
+    elif getattr(args, "account", None) is not None:
+        account_val = args.account
+
     try:
+        private_accounts = get_private_accounts(config)
         transfer = update_private_transfer(
             conn,
             args.id,
             date=args.date,
             amount_eur=args.amount,
             description=args.description,
+            account=account_val,
+            private_accounts=private_accounts,
             notes=args.notes,
             reasoning=args.reasoning,
             assumptions=args.assumptions,
@@ -237,3 +258,89 @@ def cmd_update_private_transfer(args):
 
     conn.close()
     print(f"Privatvorgang #{transfer.id} aktualisiert.")
+
+
+def cmd_update_transfer(args):
+    """Aktualisiert einen internen Transfer."""
+    conflicts = [
+        (
+            "--date/--source-date",
+            "--clear-source-date",
+            args.source_date is not None and args.clear_source_date,
+        ),
+        (
+            "--target-date",
+            "--clear-target-date",
+            args.target_date is not None and args.clear_target_date,
+        ),
+        ("--reference", "--clear-reference", args.reference is not None and args.clear_reference),
+        ("--notes", "--clear-notes", args.notes is not None and args.clear_notes),
+        (
+            "--fee-expense-id",
+            "--clear-fee-expense",
+            args.fee_expense_id is not None and args.clear_fee_expense,
+        ),
+    ]
+    for set_flag, clear_flag, is_conflict in conflicts:
+        if is_conflict:
+            print(
+                f"Fehler: {set_flag} und {clear_flag} dürfen nicht gleichzeitig verwendet werden.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    source_date_val = (
+        None
+        if args.clear_source_date
+        else (args.source_date if args.source_date is not None else TRANSFER_UNSET)
+    )
+    target_date_val = (
+        None
+        if args.clear_target_date
+        else (args.target_date if args.target_date is not None else TRANSFER_UNSET)
+    )
+    ref_val = (
+        None
+        if args.clear_reference
+        else (args.reference if args.reference is not None else TRANSFER_UNSET)
+    )
+    notes_val = (
+        None if args.clear_notes else (args.notes if args.notes is not None else TRANSFER_UNSET)
+    )
+    fee_val = (
+        None
+        if args.clear_fee_expense
+        else (args.fee_expense_id if args.fee_expense_id is not None else TRANSFER_UNSET)
+    )
+
+    db_path = Path(args.db)
+    conn = get_db_connection(db_path)
+    config = load_config()
+    audit_user = get_audit_user(config)
+    try:
+        private_accounts = get_private_accounts(config)
+        transfer = update_internal_transfer(
+            conn,
+            args.id,
+            source_account=args.source_account,
+            target_account=args.target_account,
+            amount_eur=args.amount,
+            source_date=source_date_val,
+            target_date=target_date_val,
+            reference=ref_val,
+            fee_expense_id=fee_val,
+            notes=notes_val,
+            private_accounts=private_accounts,
+            audit_user=audit_user,
+        )
+    except RecordNotFoundError:
+        print(f"Fehler: Transfer #{args.id} nicht gefunden.", file=sys.stderr)
+        conn.close()
+        sys.exit(1)
+    except ValidationError as exc:
+        print(f"Fehler: {exc.message}", file=sys.stderr)
+        conn.close()
+        sys.exit(1)
+
+    conn.close()
+    print(f"Transfer #{transfer.id} aktualisiert ({transfer.status}).")

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import datetime
+import math
 import sqlite3
+from decimal import Decimal, InvalidOperation
 
 from .errors import ValidationError
 
@@ -42,18 +45,120 @@ def normalize_account_name(account: str | None) -> str | None:
     return val if val else None
 
 
-def validate_income_account(account: str | None, private_accounts: list[str] | None = None) -> None:
-    """Weist private Konten für Einnahmen mit 'unsupported_private_income_account' ab."""
-    if not account:
-        return
-    norm = str(account).strip().lower()
+def is_private_account(account: str | None, private_accounts: list[str] | None = None) -> bool:
+    """Prüft nach zentralem Standard, ob das Konto als privat gilt."""
+    norm = normalize_account_name(account)
+    if not norm:
+        return False
     all_private = set(RESERVED_PRIVATE_ACCOUNTS)
     if private_accounts:
-        all_private.update(p.strip().lower() for p in private_accounts if p)
-    if norm in all_private:
+        all_private.update(p.strip().lower() for p in private_accounts if p and p.strip())
+    return norm in all_private
+
+
+def validate_business_account(
+    account: str | None,
+    private_accounts: list[str] | None = None,
+    *,
+    field_label: str = "Konto",
+    required: bool = False,
+) -> str | None:
+    """Normalisiert ein betriebliches Konto und weist Privatkonten ab."""
+    norm = normalize_account_name(account)
+    if norm is None:
+        if required:
+            raise ValidationError(
+                f"{field_label} darf nicht leer sein.",
+                code="invalid_account",
+                details={"field": field_label},
+            )
+        return None
+    if is_private_account(norm, private_accounts):
         raise ValidationError(
-            f"Einnahmen auf Privatkonten ('{account}') werden nicht unterstützt. "
-            "Bitte betriebliches Zahlungskonto verwenden oder Sachverhalt klären.",
-            code="unsupported_private_income_account",
-            details={"account": account},
+            f"{field_label} '{norm}' ist ein Privatkonto. Für Bewegungen mit Privatkonten "
+            "bitte 'euer add private-deposit' oder 'euer add private-withdrawal' verwenden.",
+            code="private_account_not_allowed",
+            details={"account": norm, "field": field_label},
         )
+    return norm
+
+
+def validate_iso_date(value: str | None, *, field_label: str = "Datum") -> str | None:
+    """Validiert und normalisiert ein optionales ISO-Datum (YYYY-MM-DD)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if len(text) != 10:
+        raise ValidationError(
+            f"Ungültiges {field_label} '{value}' (erwartet YYYY-MM-DD).",
+            code="invalid_date",
+            details={"value": value, "field": field_label},
+        )
+    try:
+        parsed = datetime.date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValidationError(
+            f"Ungültiges {field_label} '{value}' (erwartet YYYY-MM-DD).",
+            code="invalid_date",
+            details={"value": value, "field": field_label},
+        ) from exc
+    return parsed.isoformat()
+
+
+def validate_cent_amount(
+    value: object,
+    *,
+    positive_only: bool = False,
+    field_label: str = "Betrag",
+) -> float:
+    """Prüft endliche EUR-Beträge mit maximal zwei Nachkommastellen."""
+    if isinstance(value, bool):
+        raise ValidationError(
+            f"Ungültiger {field_label}: {value!r}",
+            code="invalid_amount",
+            details={"amount": value},
+        )
+    try:
+        dec = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError) as exc:
+        raise ValidationError(
+            f"Ungültiger {field_label}: {value!r}",
+            code="invalid_amount",
+            details={"amount": value},
+        ) from exc
+    if not dec.is_finite():
+        raise ValidationError(
+            f"{field_label} muss endlich sein.",
+            code="invalid_amount",
+            details={"amount": str(value)},
+        )
+    try:
+        rounded = dec.quantize(Decimal("0.01"))
+    except InvalidOperation as exc:
+        raise ValidationError(f"{field_label} ist zu groß.", code="invalid_amount") from exc
+    if dec != rounded:
+        raise ValidationError(
+            f"{field_label} muss centgenau sein (maximal 2 Nachkommastellen): {value}.",
+            code="invalid_amount",
+            details={"amount": str(value)},
+        )
+    amount = float(dec)
+    if not math.isfinite(amount):
+        raise ValidationError(
+            f"{field_label} muss endlich sein.",
+            code="invalid_amount",
+            details={"amount": str(value)},
+        )
+    if Decimal(str(amount)) != dec:
+        raise ValidationError(
+            f"{field_label} kann nicht centgenau gespeichert werden.", code="invalid_amount"
+        )
+    if positive_only and dec <= 0:
+        raise ValidationError(
+            f"{field_label} muss größer als 0 sein.",
+            code="invalid_amount",
+            details={"amount": amount},
+        )
+    return amount

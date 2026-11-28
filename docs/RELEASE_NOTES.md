@@ -39,16 +39,30 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
 
-## Unveröffentlicht
+## 0.17.0
+
+Provider-Auszahlungen zwischen Betriebskonten lassen sich über `add transfer` erfassen.
+Bei einer Kundenzahlung über 50 EUR und 2 EUR einbehaltener Stripe-Gebühr gehören
+die Kundenrechnung zur Einnahme und die spätere Gebührenrechnung zur Ausgabe.
+Die Auszahlung übernimmt den tatsächlich überwiesenen Betrag. Mit
+`reconcile account KONTO --year JAHR` lassen sich Bewegungen und offene Seiten prüfen.
+Jahres-CSV und XLSX enthalten zusätzlich Umbuchungen. CSV-Verbraucher sollten
+Spalten über ihre Namen lesen.
+
+Betriebliche Einnahmen auf Privatkonten erzeugen bei Zahlung eine abgeleitete
+Entnahme. Eine spätere Weiterleitung aufs Geschäftskonto als Privateinlage erfassen.
 
 Ausgaben, Einnahmen und Privatvorgänge unterstützen eine fallbezogene Begründung
 und Annahmen. `euer explain expense 42 --json` zeigt den aktuellen Stand und
 die historischen Nachweise. CSV-Importe unterstützen `reasoning`, JSONL-Importe
 zusätzlich `assumptions` als Textliste.
 
-**Upgrade.** Bei DATEV-Nutzung zuerst das Add-on mit Unterstützung für
-`011_booking_decisions` installieren, danach den Core aktualisieren. Die Datenbank
-sichern, `euer init --dry-run` prüfen und mit `euer init` migrieren. Alte
+**Upgrade.** Bei DATEV-Nutzung zuerst die Datenbank sichern und DATEV 0.6.0 mit
+Unterstützung für `012_account_movements` installieren, danach den Core aktualisieren.
+Auch bei Nutzung ohne DATEV vor der Migration eine Sicherung erstellen.
+`euer init --dry-run` prüfen und mit `euer init` migrieren. Anschließend
+`euer reconcile private --dry-run` prüfen und bestätigte Änderungen mit
+`euer reconcile private` übernehmen. Bei DATEV-Nutzung den Zeitraum erneut validieren. Alte
 Buchungen bleiben in Auswertungen und Exporten enthalten. Sie erscheinen jetzt
 auch bei vollständigen Buchungsdaten unter `euer incomplete list --missing reasoning`.
 Begründungen nach Belegprüfung über `update` ergänzen. Für die bisherige
@@ -57,7 +71,7 @@ Prüfung auf fehlende Buchungsdaten `euer incomplete list --missing data` verwen
 **Agenten-Dateien.** Das vollständige Skill-Bundle 1.5.0 aus dem von `euer doctor`
 genannten Pfad installieren, neu laden und mit `euer setup --set skill.version "1.5.0"`
 bestätigen. In lokalen Onboarding-Prompts die Versionsbestätigung aktualisieren.
-Für Rolle, Agenten-Adapter und persönliches Mandanten-Dossier entfällt eine Anpassung.
+Im persönlichen Mandanten-Dossier die Kontenregel für privat vereinnahmte Kundenzahlungen aktualisieren.
 
 ## 0.16.2
 

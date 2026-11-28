@@ -83,6 +83,8 @@ class Income:
     vat_output: float | None = None
     vat_rate: float | None = None
     vat_code: str | None = None
+    is_private_received: bool = False
+    private_classification: str = "none"
     hash: str | None = None
     deleted_at: str | None = None
 
@@ -100,7 +102,28 @@ class PrivateTransfer:
     type: str
     amount_eur: float
     description: str
+    account: str | None = None
     notes: str | None = None
     related_expense_id: int | None = None
     hash: str | None = None
     deleted_at: str | None = None
+
+
+@dataclass
+class InternalTransfer:
+    id: int | None
+    uuid: str
+    source_account: str
+    target_account: str
+    amount_eur: float
+    source_date: str | None = None
+    target_date: str | None = None
+    reference: str | None = None
+    fee_expense_id: int | None = None
+    notes: str | None = None
+    created_at: str | None = None
+    deleted_at: str | None = None
+
+    @property
+    def status(self) -> str:
+        return "complete" if (self.source_date and self.target_date) else "pending"

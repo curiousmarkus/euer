@@ -8,6 +8,7 @@ from ..constants import DEFAULT_USER
 from .errors import RecordNotFoundError, ValidationError
 from .expenses import restore_expense
 from .income import restore_income
+from .internal_transfers import restore_internal_transfer
 from .private_transfers import restore_private_transfer
 
 
@@ -16,6 +17,7 @@ def restore_entry(
     record_id: int,
     table_name: str | None = None,
     *,
+    private_accounts: list[str] | None = None,
     audit_user: str = DEFAULT_USER,
     auto_commit: bool = True,
 ) -> tuple[str, int]:
@@ -24,7 +26,7 @@ def restore_entry(
     Returns:
         (resolved_table_name, record_id)
     """
-    valid_tables = ("expenses", "income", "private_transfers")
+    valid_tables = ("expenses", "income", "private_transfers", "internal_transfers")
 
     if table_name:
         table = table_name.lower().strip()
@@ -34,6 +36,8 @@ def restore_entry(
             table = "income"
         elif table in ("private_transfer", "private_transfers", "privat", "privatvorgang"):
             table = "private_transfers"
+        elif table in ("internal_transfer", "internal_transfers", "umbuchung", "umbuchungen"):
+            table = "internal_transfers"
 
         if table not in valid_tables:
             raise ValidationError(
@@ -86,6 +90,14 @@ def restore_entry(
     elif resolved_table == "private_transfers":
         restore_private_transfer(
             conn, transfer_id=record_id, audit_user=audit_user, auto_commit=auto_commit
+        )
+    elif resolved_table == "internal_transfers":
+        restore_internal_transfer(
+            conn,
+            transfer_id=record_id,
+            private_accounts=private_accounts,
+            audit_user=audit_user,
+            auto_commit=auto_commit,
         )
 
     return resolved_table, record_id

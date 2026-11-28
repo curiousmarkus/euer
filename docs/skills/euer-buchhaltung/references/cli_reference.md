@@ -210,7 +210,8 @@ Einnahme hinzufügen
 Privateinlage hinzufügen
 
 **Syntax:** `euer add private-deposit [-h] --date DATE --amount AMOUNT
-                             --description DESCRIPTION [--notes NOTES]
+                             --description DESCRIPTION [--account ACCOUNT]
+                             [--notes NOTES]
                              [--related-expense-id RELATED_EXPENSE_ID]
                      [--reasoning TEXT] [--assumption TEXT]`
 
@@ -224,6 +225,7 @@ Privateinlage hinzufügen
 | `--date` | Datum (YYYY-MM-DD) |
 | `--amount` | Betrag in EUR (positiv) |
 | `--description` | Beschreibung |
+| `--account` | Betriebliches Zielkonto (optional) |
 | `--notes` | Bemerkung |
 | `--related-expense-id` | Optionale Referenz auf Ausgabe-ID |
 
@@ -234,7 +236,8 @@ Privateinlage hinzufügen
 Privatentnahme hinzufügen
 
 **Syntax:** `euer add private-withdrawal [-h] --date DATE --amount AMOUNT
-                                --description DESCRIPTION [--notes NOTES]
+                                --description DESCRIPTION [--account ACCOUNT]
+                                [--notes NOTES]
                                 [--related-expense-id RELATED_EXPENSE_ID]
                      [--reasoning TEXT] [--assumption TEXT]`
 
@@ -248,10 +251,36 @@ Privatentnahme hinzufügen
 | `--date` | Datum (YYYY-MM-DD) |
 | `--amount` | Betrag in EUR (positiv) |
 | `--description` | Beschreibung |
+| `--account` | Betriebliches Quellkonto (optional) |
 | `--notes` | Bemerkung |
 | `--related-expense-id` | Optionale Referenz auf Ausgabe-ID |
 
 **Beispiel:** `euer add private-withdrawal --help` zeigt Syntax und Optionen der aktiven Version.
+
+### euer add transfer
+
+Internen Transfer zwischen Betriebskonten hinzufügen
+
+**Syntax:** `euer add transfer [-h] --from SOURCE_ACCOUNT --to TARGET_ACCOUNT
+                        --amount AMOUNT [--date SOURCE_DATE]
+                        [--target-date TARGET_DATE] [--reference REFERENCE]
+                        [--fee-expense-id FEE_EXPENSE_ID] [--notes NOTES]`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `--from` | Geschäftliches Quellkonto |
+| `--to` | Geschäftliches Zielkonto |
+| `--amount` | Überwiesener Nettobetrag in EUR (> 0) |
+| `--date`, `--source-date` | Quell-Wertstellungsdatum (YYYY-MM-DD) |
+| `--target-date` | Ziel-Wertstellungsdatum (YYYY-MM-DD) |
+| `--reference` | Externe Transferreferenz (z. B. Stripe Payout-ID) |
+| `--fee-expense-id` | Optionale ID einer verknüpften Auszahlungsgebühr auf dem Quellkonto |
+| `--notes` | Bemerkung |
+
+**Beispiel:** `euer add transfer --from stripe --to giro --amount 464.00 --date 2026-02-01 --target-date 2026-02-02 --reference po_123`
 
 ### euer list
 
@@ -393,11 +422,31 @@ Privateinlagen und Privatentnahmen anzeigen
 
 **Beispiel:** `euer list private-transfers --help` zeigt Syntax und Optionen der aktiven Version.
 
+### euer list transfers
+
+Interne Kontotransfers anzeigen
+
+**Syntax:** `euer list transfers [-h] [--year YEAR] [--month MONTH]
+                          [--account ACCOUNT] [--format {table,csv}] [--trash]`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Formatierte Tabelle oder CSV (inkl. abgeleitetem `status` `complete`/`pending`); Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `--year` | Jahr anhand Quell- oder Ziel-Wertstellung filtern |
+| `--month` | Monat anhand Quell- oder Ziel-Wertstellung filtern (1-12) |
+| `--account` | Quell- oder Zielkonto filtern |
+| `--format` | Ausgabeformat (`table` oder `csv`) |
+| `--trash` | Nur gelöschte Transfers anzeigen |
+
+**Beispiel:** `euer list transfers --year 2026 --format csv`
+
 ### euer update
 
 Aktualisiert Transaktion
 
-**Syntax:** `euer update [-h] {expense,income,private-transfer} ...`
+**Syntax:** `euer update [-h] {expense,income,private-transfer,transfer} ...`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
@@ -485,6 +534,7 @@ Einnahme aktualisieren
 | `--clear-assumptions` | Zusammen mit neuer Begründung alle Annahmen leeren. Angegebene Annahmen ersetzen die bisherige Liste, ohne Annahmenflag gilt sie weiter. |
 | `id` | ID der Einnahme |
 | `--payment-date`, `--date` | Neues Wertstellungsdatum |
+| `--clear-payment-date` | Entfernt das Wertstellungsdatum (Rechnungsdatum muss erhalten bleiben) |
 | `--invoice-date` | Neues Rechnungsdatum |
 | `--source` | Neue Quelle |
 | `--category` | Neue Kategorie |
@@ -508,7 +558,9 @@ Einnahme aktualisieren
 Privatvorgang aktualisieren
 
 **Syntax:** `euer update private-transfer [-h] [--date DATE] [--amount AMOUNT]
-                                 [--description DESCRIPTION] [--notes NOTES]
+                                 [--description DESCRIPTION]
+                                 [--account ACCOUNT | --clear-account]
+                                 [--notes NOTES]
                                  [--related-expense-id RELATED_EXPENSE_ID |
                                  --clear-related-expense]
                                  id
@@ -526,17 +578,52 @@ Privatvorgang aktualisieren
 | `--date` | Neues Datum |
 | `--amount` | Neuer Betrag |
 | `--description` | Neue Beschreibung |
+| `--account` | Betriebliches Konto zuordnen |
+| `--clear-account` | Betriebliches Konto entfernen |
 | `--notes` | Neue Bemerkung |
 | `--related-expense-id` | Optionale Referenz auf Ausgabe-ID |
 | `--clear-related-expense` | Entfernt die Referenz auf eine Ausgabe |
 
 **Beispiel:** `euer update private-transfer --help` zeigt Syntax und Optionen der aktiven Version.
 
+### euer update transfer
+
+Internen Transfer aktualisieren
+
+**Syntax:** `euer update transfer [-h] [--from SOURCE_ACCOUNT] [--to TARGET_ACCOUNT]
+                           [--amount AMOUNT] [--date SOURCE_DATE | --clear-source-date]
+                           [--target-date TARGET_DATE | --clear-target-date]
+                           [--reference REFERENCE | --clear-reference]
+                           [--fee-expense-id FEE_EXPENSE_ID | --clear-fee-expense]
+                           [--notes NOTES | --clear-notes] id`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `id` | ID des internen Transfers |
+| `--from` | Neues Quellkonto |
+| `--to` | Neues Zielkonto |
+| `--amount` | Neuer Nettobetrag in EUR (> 0) |
+| `--date`, `--source-date` | Neues Quell-Wertstellungsdatum |
+| `--clear-source-date` | Entfernt das Quell-Wertstellungsdatum |
+| `--target-date` | Neues Ziel-Wertstellungsdatum |
+| `--clear-target-date` | Entfernt das Ziel-Wertstellungsdatum |
+| `--reference` | Neue externe Transferreferenz |
+| `--clear-reference` | Entfernt die Transferreferenz |
+| `--fee-expense-id` | Neue verknüpfte Gebührenausgabe |
+| `--clear-fee-expense` | Entfernt die Gebührenverknüpfung |
+| `--notes` | Neue Bemerkung |
+| `--clear-notes` | Entfernt die Bemerkung |
+
+**Beispiel:** `euer update transfer 1 --target-date 2026-02-02`
+
 ### euer delete
 
 Löscht Transaktion
 
-**Syntax:** `euer delete [-h] {expense,income,private-transfer} ...`
+**Syntax:** `euer delete [-h] {expense,income,private-transfer,transfer} ...`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
@@ -597,11 +684,28 @@ Privatvorgang löschen
 
 **Beispiel:** `euer delete private-transfer --help` zeigt Syntax und Optionen der aktiven Version.
 
+### euer delete transfer
+
+Internen Transfer löschen
+
+**Syntax:** `euer delete transfer [-h] [--force] [--purge] id`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `id` | ID des internen Transfers |
+| `--force` | Keine Rückfrage |
+| `--purge` | Endgültig löschen (Purge statt Papierkorb) |
+
+**Beispiel:** `euer delete transfer 1 --force`
+
 ### euer restore
 
 Stellt gelöschten Datensatz wieder her
 
-**Syntax:** `euer restore [-h] [--table {expenses,income,private_transfers}] id`
+**Syntax:** `euer restore [-h] [--table {expenses,income,private_transfers,internal_transfers}] id`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
@@ -781,7 +885,7 @@ Zeigt ELSTER-Summen für Privatvorgänge
 
 Abgleich/Fix für persistierte Daten
 
-**Syntax:** `euer reconcile [-h] {private} ...`
+**Syntax:** `euer reconcile [-h] {private,account} ...`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung oder Bericht; Fehler auf stderr.
@@ -793,12 +897,12 @@ Abgleich/Fix für persistierte Daten
 
 ### euer reconcile private
 
-Reklassifiziert Sacheinlagen anhand aktueller Config
+Reklassifiziert Sacheinlagen und Privateinnahmen anhand aktueller Config
 
 **Syntax:** `euer reconcile private [-h] [--year YEAR] [--dry-run]`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
-**Ausgabe:** Zusammenfassung der reklassifizierten Sacheinlagen; Fehler auf stderr.
+**Ausgabe:** Zusammenfassung der reklassifizierten Sacheinlagen und Privateinnahmen; Fehler auf stderr.
 
 | Argument | Bedeutung |
 |---|---|
@@ -806,6 +910,29 @@ Reklassifiziert Sacheinlagen anhand aktueller Config
 | `--dry-run` | Nur geplante Änderungen anzeigen |
 
 **Beispiel:** `euer reconcile private --help` zeigt Syntax und Optionen der aktiven Version.
+
+### euer reconcile account
+
+Prüft Kontobewegungen, offene Transferseiten und Salden eines Betriebskontos
+
+**Syntax:** `euer reconcile account [-h] --year YEAR [--month MONTH]
+                             [--opening-balance OPENING_BALANCE]
+                             [--closing-balance CLOSING_BALANCE]
+                             [--format {table,json}] account`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Komponentenrechnung, offene Transfers (`pending_transfers`), nicht zuordenbare Bewegungen (`unassigned`) und Status (`matched`, `mismatch`, `needs_review`, `movements_only`); Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `account` | Name des Betriebskontos |
+| `--year` | Jahr |
+| `--month` | Optionaler Monat (1-12) |
+| `--opening-balance` | Optionaler Anfangssaldo der Periode in EUR |
+| `--closing-balance` | Optionaler tatsächlicher Endsaldo der Periode in EUR |
+| `--format` | Ausgabeformat (`table` oder `json`) |
+
+**Beispiel:** `euer reconcile account stripe --year 2026 --month 3 --opening-balance 0 --closing-balance 48 --format json`
 
 ### euer query
 
@@ -826,7 +953,7 @@ Führt eine SQL-SELECT-Query aus (nur lesend)
 
 Zeigt Änderungshistorie
 
-**Syntax:** `euer audit [-h] [--table {expenses,income,private_transfers}] id`
+**Syntax:** `euer audit [-h] [--table {expenses,income,private_transfers,internal_transfers}] id`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Formatierte Tabelle der Änderungshistorie; Fehler auf stderr.

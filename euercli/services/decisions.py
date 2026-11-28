@@ -37,6 +37,7 @@ DECISION_FIELDS = {
     "vat_code",
     "vat_rate",
     "is_private_paid",
+    "is_private_received",
     "private_classification",
     "entertainment_tip_eur",
     "entertainment_vat_status",

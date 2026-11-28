@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import sqlite3
 import uuid
 
@@ -11,12 +12,12 @@ from .duplicates import DuplicateAction, find_all_exact_duplicates
 from .errors import RecordNotFoundError, ValidationError
 from .eur import category_key_for_name, is_small_business_subset
 from .models import Income, LedgerAccount
+from .private_classification import classify_income_private_received
 from .utils import (
     get_optional,
     hash_date,
     normalize_account_name,
     resolve_dates,
-    validate_income_account,
 )
 from .validation import (
     DEFAULT_AMOUNT_THRESHOLD,
@@ -36,7 +37,7 @@ from .vat import (
 )
 
 
-def _row_to_income(row: sqlite3.Row) -> Income:
+def row_to_income(row: sqlite3.Row) -> Income:
     return Income(
         id=row["id"],
         uuid=row["uuid"],
@@ -57,9 +58,86 @@ def _row_to_income(row: sqlite3.Row) -> Income:
         vat_output=get_optional(row, "vat_output"),
         vat_rate=get_optional(row, "vat_rate"),
         vat_code=get_optional(row, "vat_code"),
+        is_private_received=bool(get_optional(row, "is_private_received") or 0),
+        private_classification=get_optional(row, "private_classification") or "none",
         hash=get_optional(row, "hash"),
         deleted_at=get_optional(row, "deleted_at"),
     )
+
+
+_row_to_income = row_to_income
+
+
+def check_forwarding_guard(
+    conn: sqlite3.Connection,
+    *,
+    amount_eur: float,
+    payment_date: str | None,
+    account: str | None,
+    is_private_received: bool,
+    allow_duplicate: bool,
+    force: bool,
+    exclude_id: int | None = None,
+    after_id: int | None = None,
+    warnings_out: list[str] | None = None,
+) -> None:
+    """Warnt oder blockiert, wenn eine positive Betriebseinnahme einer Privateinnahme ähnelt."""
+    if not account or is_private_received or not payment_date or amount_eur <= 0:
+        return
+
+    try:
+        bank_date = datetime.date.fromisoformat(payment_date)
+    except ValueError:
+        return
+
+    window_start = datetime.date.fromordinal(max(1, bank_date.toordinal() - 7)).isoformat()
+    target_cents = round(float(amount_eur) * 100)
+
+    query = """
+        SELECT id, payment_date, amount_eur
+        FROM income
+        WHERE deleted_at IS NULL
+          AND COALESCE(is_private_received, 0) = 1
+          AND payment_date IS NOT NULL
+          AND payment_date BETWEEN ? AND ?
+    """
+    params: list[object] = [window_start, payment_date]
+    if exclude_id is not None:
+        query += " AND id != ?"
+        params.append(exclude_id)
+    if after_id is not None:
+        query += " AND id > ?"
+        params.append(after_id)
+    query += " ORDER BY id ASC"
+
+    db_candidates = [
+        int(row["id"])
+        for row in conn.execute(query, params).fetchall()
+        if round(float(row["amount_eur"]) * 100) == target_cents
+    ]
+
+    if not db_candidates:
+        return
+    candidate_label = "Einnahme " + ", ".join(f"#{cid}" for cid in db_candidates)
+
+    msg = (
+        f"Möglicher Weiterleitungsfall ({candidate_label}): derselbe Centbetrag ({amount_eur:.2f} EUR) "
+        f"ging im 7-Tage-Fenster bereits auf einem Privatkonto ein. "
+        f"Falls es sich um eine Weiterleitung handelt, bitte 'euer add private-deposit' statt einer neuen Einnahme nutzen; "
+        f"für eine eigenständige Einnahme mit --allow-duplicate bestätigen."
+    )
+    if not (allow_duplicate or force):
+        raise ValidationError(
+            msg,
+            code="possible_private_forwarding",
+            details={"candidate_ids": db_candidates},
+        )
+    if warnings_out is not None:
+        warnings_out.append(
+            f"Hinweis (Weiterleitungsprüfung): {candidate_label} mit {amount_eur:.2f} EUR "
+            "auf Privatkonto im 7-Tage-Fenster vorhanden (kein private-deposit angelegt; "
+            "als eigenständige Einnahme gebucht)."
+        )
 
 
 def _validate_tax_mode(tax_mode: str) -> None:
@@ -236,6 +314,9 @@ def create_income(
     consumed_ids: set[int] | None = None,
     duplicate_cache: dict[tuple, list[int]] | None = None,
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
+    expected_is_private_received: bool | None = None,
+    expected_private_classification: str | None = None,
+    warnings_out: list[str] | None = None,
     auto_commit: bool = True,
 ) -> Income | None:
     reasoning, assumptions = validate_decision(reasoning, assumptions)
@@ -248,7 +329,10 @@ def create_income(
     resolved_account = normalize_account_name(account)
     if resolved_account is None and default_account:
         resolved_account = normalize_account_name(default_account)
-    validate_income_account(resolved_account, private_accounts)
+    is_private_received, private_classification = classify_income_private_received(
+        account=resolved_account,
+        private_accounts=private_accounts or [],
+    )
 
     validate_date_plausibility(
         payment_date=resolved_payment_date,
@@ -347,6 +431,26 @@ def create_income(
                     m for m in matching_ids if (consumed_ids is None or m not in consumed_ids)
                 ]
             if candidates:
+                if (
+                    expected_is_private_received is not None
+                    or expected_private_classification is not None
+                ):
+                    existing_row = conn.execute(
+                        "SELECT is_private_received, private_classification FROM income WHERE id = ?",
+                        (candidates[0],),
+                    ).fetchone()
+                    if existing_row is None or (
+                        bool(existing_row["is_private_received"]),
+                        existing_row["private_classification"] or "none",
+                    ) != (
+                        bool(expected_is_private_received),
+                        expected_private_classification,
+                    ):
+                        raise ValidationError(
+                            f"Privatklassifikation stimmt nicht mit bestehender Einnahme #{candidates[0]} überein.",
+                            code="private_classification_mismatch",
+                            details={"existing_id": candidates[0]},
+                        )
                 if consumed_ids is not None:
                     consumed_ids.add(candidates[0])
                 return None
@@ -385,6 +489,30 @@ def create_income(
             force=force,
         )
 
+    if (
+        expected_is_private_received is not None or expected_private_classification is not None
+    ) and (is_private_received, private_classification) != (
+        bool(expected_is_private_received),
+        expected_private_classification,
+    ):
+        raise ValidationError(
+            "Gelieferte Privatklassifikation stimmt nicht mit der aktuellen Konfiguration überein "
+            f"(geliefert: {int(bool(expected_is_private_received))}/{expected_private_classification}, "
+            f"erwartet: {int(is_private_received)}/{private_classification}).",
+            code="private_classification_mismatch",
+        )
+
+    check_forwarding_guard(
+        conn,
+        amount_eur=amount_eur,
+        payment_date=resolved_payment_date,
+        account=resolved_account,
+        is_private_received=is_private_received,
+        allow_duplicate=allow_duplicate,
+        force=force,
+        warnings_out=warnings_out,
+    )
+
     record_uuid = str(uuid.uuid4())
 
     collision = conn.execute(
@@ -412,8 +540,9 @@ def create_income(
     cursor = conn.execute(
         """INSERT INTO income
            (uuid, receipt_name, payment_date, invoice_date, invoice_number, source, category_id, amount_eur,
-            account, ledger_account, foreign_amount, notes, vat_output, vat_rate, vat_code, hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            account, ledger_account, foreign_amount, notes, vat_output, vat_rate, vat_code,
+            is_private_received, private_classification, hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             record_uuid,
             receipt_name,
@@ -430,6 +559,8 @@ def create_income(
             resolved_vat_output,
             resolved_vat_rate,
             resolved_vat_code,
+            1 if is_private_received else 0,
+            private_classification,
             tx_hash,
         ),
     )
@@ -467,6 +598,8 @@ def create_income(
         vat_output=resolved_vat_output,
         vat_rate=resolved_vat_rate,
         vat_code=resolved_vat_code,
+        is_private_received=is_private_received,
+        private_classification=private_classification,
         hash=tx_hash,
     )
 
@@ -486,7 +619,8 @@ def list_income(
                c.name as category_name,
                c.eur_key as category_eur_key,
                i.amount_eur, i.account, i.ledger_account, i.receipt_name, i.invoice_number,
-               i.foreign_amount, i.notes, i.vat_output, i.vat_rate, i.vat_code, i.hash,
+               i.foreign_amount, i.notes, i.vat_output, i.vat_rate, i.vat_code,
+               i.is_private_received, i.private_classification, i.hash,
                i.deleted_at
         FROM income i
         LEFT JOIN categories c ON i.category_id = c.id
@@ -532,7 +666,8 @@ def get_income_detail(
                   c.name as category_name,
                   c.eur_key as category_eur_key,
                   i.amount_eur, i.account, i.ledger_account, i.receipt_name, i.invoice_number,
-                  i.foreign_amount, i.notes, i.vat_output, i.vat_rate, i.vat_code, i.hash,
+                  i.foreign_amount, i.notes, i.vat_output, i.vat_rate, i.vat_code,
+                  i.is_private_received, i.private_classification, i.hash,
                   i.deleted_at
            FROM income i
            LEFT JOIN categories c ON i.category_id = c.id
@@ -579,10 +714,17 @@ def update_income(
     audit_user: str,
     force: bool = False,
     allow_duplicate: bool = False,
+    clear_payment_date: bool = False,
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
+    warnings_out: list[str] | None = None,
     auto_commit: bool = True,
 ) -> Income:
     reasoning, assumptions = validate_decision(reasoning, assumptions)
+    if clear_payment_date and (payment_date is not None or date is not None):
+        raise ValidationError(
+            "--clear-payment-date darf nicht mit --payment-date oder --date kombiniert werden.",
+            code="conflicting_date_options",
+        )
     row = conn.execute(
         "SELECT * FROM income WHERE id = ?",
         (record_id,),
@@ -600,6 +742,7 @@ def update_income(
     if (
         (reasoning is not None or notes is not None)
         and not tax_free
+        and not clear_payment_date
         and all(
             field is None
             for field in (
@@ -641,9 +784,13 @@ def update_income(
         invoice_number.strip() or None if invoice_number is not None else row["invoice_number"]
     )
     new_payment_date = (
-        payment_date
-        if payment_date is not None
-        else (date if date is not None else row["payment_date"])
+        None
+        if clear_payment_date
+        else (
+            payment_date
+            if payment_date is not None
+            else (date if date is not None else row["payment_date"])
+        )
     )
     new_invoice_date = invoice_date if invoice_date is not None else row["invoice_date"]
     new_payment_date, new_invoice_date = resolve_dates(
@@ -668,9 +815,14 @@ def update_income(
     new_notes = notes if notes is not None else row["notes"]
     if account is not None:
         new_account = normalize_account_name(account)
-        validate_income_account(new_account, private_accounts)
+        new_is_private_received, new_private_classification = classify_income_private_received(
+            account=new_account,
+            private_accounts=private_accounts or [],
+        )
     else:
         new_account = get_optional(row, "account")
+        new_is_private_received = bool(get_optional(row, "is_private_received") or 0)
+        new_private_classification = get_optional(row, "private_classification") or "none"
     new_vat_output = row["vat_output"]
     new_vat_rate = get_optional(row, "vat_rate")
     new_vat_code = get_optional(row, "vat_code")
@@ -791,7 +943,7 @@ def update_income(
                 code="small_business_subset_vat_conflict",
             )
 
-    identity_fields_changed = any(
+    identity_fields_changed = clear_payment_date or any(
         x is not None
         for x in (
             source,
@@ -838,6 +990,18 @@ def update_income(
             exclude_id=record_id,
         )
 
+        check_forwarding_guard(
+            conn,
+            amount_eur=new_amount,
+            payment_date=new_payment_date,
+            account=new_account,
+            is_private_received=new_is_private_received,
+            allow_duplicate=allow_duplicate,
+            force=force,
+            exclude_id=record_id,
+            warnings_out=warnings_out,
+        )
+
     old_base_hash = compute_hash(
         hash_date(row["payment_date"], row["invoice_date"]),
         row["source"],
@@ -882,7 +1046,8 @@ def update_income(
            receipt_name = ?, payment_date = ?, invoice_date = ?, invoice_number = ?, source = ?,
            category_id = ?, amount_eur = ?, account = ?,
            ledger_account = ?, foreign_amount = ?, notes = ?,
-           vat_output = ?, vat_rate = ?, vat_code = ?, hash = ?
+           vat_output = ?, vat_rate = ?, vat_code = ?,
+           is_private_received = ?, private_classification = ?, hash = ?
            WHERE id = ?""",
         (
             new_receipt,
@@ -899,6 +1064,8 @@ def update_income(
             new_vat_output,
             new_vat_rate,
             new_vat_code,
+            1 if new_is_private_received else 0,
+            new_private_classification,
             new_hash,
             record_id,
         ),
@@ -938,6 +1105,8 @@ def update_income(
         vat_output=new_vat_output,
         vat_rate=new_vat_rate,
         vat_code=new_vat_code,
+        is_private_received=new_is_private_received,
+        private_classification=new_private_classification,
         hash=new_hash,
     )
 

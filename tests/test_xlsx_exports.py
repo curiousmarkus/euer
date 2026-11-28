@@ -112,7 +112,9 @@ class XlsxExportTestCase(unittest.TestCase):
         income_workbook.close()
 
         private_workbook = openpyxl.load_workbook(output_dir / "EÜR_2026_Privatvorgaenge.xlsx")
-        self.assertEqual(private_workbook.sheetnames, ["PrivateTransfers", "Sacheinlagen"])
+        self.assertEqual(
+            private_workbook.sheetnames, ["PrivateTransfers", "Sacheinlagen", "Umbuchungen"]
+        )
         private_workbook.close()
 
     def test_vat_report_xlsx_contains_report_and_diagnostics(self) -> None:

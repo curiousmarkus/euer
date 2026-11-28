@@ -300,7 +300,8 @@ Der Agent arbeitet den Zeitraum in dieser Reihenfolge durch:
 5. Fehlende Vorgänge per `add` oder normalisiertem CSV-/JSONL-Import erfassen.
    Bank-PDFs und beliebige Bank-CSV-Dateien sind kein direktes Importformat:
    Der Agent muss sie zuerst in das Schema aus `euer import --schema` überführen.
-6. Private Bewegungen und Umbuchungen gesondert zuordnen. Insbesondere dürfen
+6. Mit `euer reconcile account giro --year 2026 --month 9 --opening-balance 1000 --closing-balance 1048` die Salden des Auszugs prüfen. Stripe-Guthaben gesondert abgleichen.
+   Private Bewegungen und Umbuchungen gesondert zuordnen. Insbesondere dürfen
    Kreditkartenabrechnung und zugehörige Kontobelastung keine doppelten Kosten erzeugen.
 7. Vollständigkeit und Belegpfade prüfen, Rückfragen stellen und nach deinen
    Antworten erneut abgleichen.

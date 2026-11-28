@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS private_transfers (
     type TEXT NOT NULL CHECK(type IN ('deposit', 'withdrawal')),
     amount_eur REAL NOT NULL CHECK(amount_eur > 0),
     description TEXT NOT NULL,
+    account TEXT,
     notes TEXT,
     related_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
     {_DECISION_DDL},
@@ -29,6 +30,53 @@ CREATE INDEX IF NOT EXISTS idx_private_transfers_type ON private_transfers(type)
 CREATE INDEX IF NOT EXISTS idx_private_transfers_related_expense ON private_transfers(related_expense_id);
 CREATE INDEX IF NOT EXISTS idx_private_transfers_deleted_at ON private_transfers(deleted_at);
 """
+
+INTERNAL_TRANSFER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS internal_transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uuid TEXT UNIQUE NOT NULL,
+    source_account TEXT NOT NULL,
+    target_account TEXT NOT NULL,
+    amount_eur REAL NOT NULL CHECK(amount_eur > 0),
+    source_date DATE,
+    target_date DATE,
+    reference TEXT,
+    fee_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+    notes TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP DEFAULT NULL,
+    CHECK(source_date IS NOT NULL OR target_date IS NOT NULL),
+    CHECK(source_account != target_account)
+);
+
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_source_account ON internal_transfers(source_account);
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_target_account ON internal_transfers(target_account);
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_source_date ON internal_transfers(source_date);
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_target_date ON internal_transfers(target_date);
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_deleted_at ON internal_transfers(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_internal_transfers_fee_expense ON internal_transfers(fee_expense_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_internal_transfers_active_fee
+    ON internal_transfers(fee_expense_id)
+    WHERE deleted_at IS NULL AND fee_expense_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_internal_transfers_active_ref
+    ON internal_transfers(source_account, target_account, reference)
+    WHERE deleted_at IS NULL AND reference IS NOT NULL;
+"""
+
+INTERNAL_TRANSFER_COLUMNS = {
+    "id",
+    "uuid",
+    "source_account",
+    "target_account",
+    "amount_eur",
+    "source_date",
+    "target_date",
+    "reference",
+    "fee_expense_id",
+    "notes",
+    "created_at",
+    "deleted_at",
+}
 
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS categories (
@@ -106,11 +154,18 @@ CREATE TABLE IF NOT EXISTS income (
         'output_zero_0',
         'output_tax_free_no_vorsteuer'
     )),
+    is_private_received INTEGER NOT NULL DEFAULT 0 CHECK(is_private_received IN (0, 1)),
+    private_classification TEXT NOT NULL DEFAULT 'none'
+        CHECK(private_classification IN ('none', 'auto')),
     {_DECISION_DDL},
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP DEFAULT NULL,
     hash TEXT UNIQUE NOT NULL,
-    CHECK(invoice_date IS NOT NULL OR payment_date IS NOT NULL)
+    CHECK(invoice_date IS NOT NULL OR payment_date IS NOT NULL),
+    CHECK(
+        (is_private_received = 0 AND private_classification = 'none')
+        OR (is_private_received = 1 AND private_classification = 'auto')
+    )
 );
 
 CREATE INDEX IF NOT EXISTS idx_income_payment_date ON income(payment_date);
@@ -119,6 +174,8 @@ CREATE INDEX IF NOT EXISTS idx_income_deleted_at ON income(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_income_account ON income(account);
 
 {PRIVATE_TRANSFER_SCHEMA}
+
+{INTERNAL_TRANSFER_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

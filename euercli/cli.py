@@ -16,11 +16,13 @@ from .commands import (
     cmd_add_income,
     cmd_add_private_deposit,
     cmd_add_private_withdrawal,
+    cmd_add_transfer,
     cmd_audit,
     cmd_config_show,
     cmd_delete_expense,
     cmd_delete_income,
     cmd_delete_private_transfer,
+    cmd_delete_transfer,
     cmd_doctor,
     cmd_explain,
     cmd_export,
@@ -34,11 +36,13 @@ from .commands import (
     cmd_list_private_deposits,
     cmd_list_private_transfers,
     cmd_list_private_withdrawals,
+    cmd_list_transfers,
     cmd_private_summary,
     cmd_query,
     cmd_receipt_check,
     cmd_receipt_open,
     cmd_receipt_unbooked,
+    cmd_reconcile_account,
     cmd_reconcile_private,
     cmd_restore,
     cmd_setup,
@@ -49,6 +53,7 @@ from .commands import (
     cmd_update_expense,
     cmd_update_income,
     cmd_update_private_transfer,
+    cmd_update_transfer,
     cmd_vat_report,
 )
 from .constants import DEFAULT_DB_PATH, DEFAULT_EXPORT_DIR
@@ -348,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--amount", required=True, type=float, help="Betrag in EUR (positiv)"
     )
     add_private_deposit_parser.add_argument("--description", required=True, help="Beschreibung")
+    add_private_deposit_parser.add_argument("--account", help="Betriebliches Zielkonto (optional)")
     add_private_deposit_parser.add_argument("--notes", help="Bemerkung")
     add_private_deposit_parser.add_argument(
         "--related-expense-id",
@@ -365,6 +371,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--amount", required=True, type=float, help="Betrag in EUR (positiv)"
     )
     add_private_withdrawal_parser.add_argument("--description", required=True, help="Beschreibung")
+    add_private_withdrawal_parser.add_argument(
+        "--account", help="Betriebliches Quellkonto (optional)"
+    )
     add_private_withdrawal_parser.add_argument("--notes", help="Bemerkung")
     add_private_withdrawal_parser.add_argument(
         "--related-expense-id",
@@ -372,6 +381,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optionale Referenz auf Ausgabe-ID",
     )
     add_private_withdrawal_parser.set_defaults(func=cmd_add_private_withdrawal)
+
+    # add transfer
+    add_transfer_parser = add_subparsers.add_parser(
+        "transfer", help="Internen Transfer zwischen Betriebskonten hinzufügen"
+    )
+    add_transfer_parser.add_argument(
+        "--from", dest="source_account", required=True, help="Quellkonto"
+    )
+    add_transfer_parser.add_argument("--to", dest="target_account", required=True, help="Zielkonto")
+    add_transfer_parser.add_argument(
+        "--amount", required=True, help="Überwiesener Nettobetrag in EUR (> 0)"
+    )
+    add_transfer_parser.add_argument(
+        "--date",
+        "--source-date",
+        dest="source_date",
+        help="Quell-Wertstellungsdatum (YYYY-MM-DD)",
+    )
+    add_transfer_parser.add_argument("--target-date", help="Ziel-Wertstellungsdatum (YYYY-MM-DD)")
+    add_transfer_parser.add_argument("--reference", help="Externe Transferreferenz")
+    add_transfer_parser.add_argument(
+        "--fee-expense-id", type=int, help="ID einer verknüpften Auszahlungsgebühr"
+    )
+    add_transfer_parser.add_argument("--notes", help="Bemerkung")
+    add_transfer_parser.set_defaults(func=cmd_add_transfer)
 
     # --- list ---
     list_parser = subparsers.add_parser("list", help="Listet Daten")
@@ -466,6 +500,19 @@ def build_parser() -> argparse.ArgumentParser:
     list_private_all_parser.add_argument("--year", type=int, help="Jahr filtern")
     list_private_all_parser.add_argument("--format", choices=["table", "csv"], default="table")
     list_private_all_parser.set_defaults(func=cmd_list_private_transfers)
+
+    # list transfers
+    list_transfers_parser = list_subparsers.add_parser(
+        "transfers", help="Interne Kontotransfers anzeigen"
+    )
+    list_transfers_parser.add_argument("--year", type=int, help="Jahr filtern")
+    list_transfers_parser.add_argument("--month", type=int, help="Monat filtern (1-12)")
+    list_transfers_parser.add_argument("--account", help="Quell- oder Zielkonto filtern")
+    list_transfers_parser.add_argument("--format", choices=["table", "csv"], default="table")
+    list_transfers_parser.add_argument(
+        "--trash", action="store_true", help="Nur gelöschte Transfers anzeigen"
+    )
+    list_transfers_parser.set_defaults(func=cmd_list_transfers)
 
     # --- update ---
     update_parser = subparsers.add_parser("update", help="Aktualisiert Transaktion")
@@ -566,6 +613,11 @@ def build_parser() -> argparse.ArgumentParser:
         dest="payment_date",
         help="Neues Wertstellungsdatum",
     )
+    upd_inc_parser.add_argument(
+        "--clear-payment-date",
+        action="store_true",
+        help="Entfernt das Wertstellungsdatum (Rechnungsdatum muss erhalten bleiben)",
+    )
     upd_inc_parser.add_argument("--invoice-date", help="Neues Rechnungsdatum")
     upd_inc_parser.add_argument("--source", help="Neue Quelle")
     upd_inc_parser.add_argument("--category", help="Neue Kategorie")
@@ -613,6 +665,11 @@ def build_parser() -> argparse.ArgumentParser:
     upd_private_parser.add_argument("--date", help="Neues Datum")
     upd_private_parser.add_argument("--amount", type=float, help="Neuer Betrag")
     upd_private_parser.add_argument("--description", help="Neue Beschreibung")
+    upd_private_acc_group = upd_private_parser.add_mutually_exclusive_group()
+    upd_private_acc_group.add_argument("--account", help="Betriebliches Konto zuordnen")
+    upd_private_acc_group.add_argument(
+        "--clear-account", action="store_true", help="Betriebliches Konto entfernen"
+    )
     upd_private_parser.add_argument("--notes", help="Neue Bemerkung")
     upd_private_related_group = upd_private_parser.add_mutually_exclusive_group()
     upd_private_related_group.add_argument(
@@ -625,8 +682,45 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Entfernt die Referenz auf eine Ausgabe",
     )
-    upd_private_parser.set_defaults(clear_related_expense=False)
+    upd_private_parser.set_defaults(clear_related_expense=False, clear_account=False)
     upd_private_parser.set_defaults(func=cmd_update_private_transfer)
+
+    # update transfer
+    upd_transfer_parser = update_subparsers.add_parser(
+        "transfer", help="Internen Transfer aktualisieren"
+    )
+    upd_transfer_parser.add_argument("id", type=int, help="ID des internen Transfers")
+    upd_transfer_parser.add_argument("--from", dest="source_account", help="Neues Quellkonto")
+    upd_transfer_parser.add_argument("--to", dest="target_account", help="Neues Zielkonto")
+    upd_transfer_parser.add_argument("--amount", help="Neuer Betrag in EUR")
+    upd_transfer_parser.add_argument(
+        "--date",
+        "--source-date",
+        dest="source_date",
+        help="Neues Quell-Wertstellungsdatum",
+    )
+    upd_transfer_parser.add_argument(
+        "--clear-source-date", action="store_true", help="Entfernt Quell-Wertstellungsdatum"
+    )
+    upd_transfer_parser.add_argument("--target-date", help="Neues Ziel-Wertstellungsdatum")
+    upd_transfer_parser.add_argument(
+        "--clear-target-date", action="store_true", help="Entfernt Ziel-Wertstellungsdatum"
+    )
+    upd_transfer_parser.add_argument("--reference", help="Neue externe Transferreferenz")
+    upd_transfer_parser.add_argument(
+        "--clear-reference", action="store_true", help="Entfernt Transferreferenz"
+    )
+    upd_transfer_parser.add_argument(
+        "--fee-expense-id", type=int, help="Neue verknüpfte Gebührenausgabe"
+    )
+    upd_transfer_parser.add_argument(
+        "--clear-fee-expense", action="store_true", help="Entfernt Gebührenverknüpfung"
+    )
+    upd_transfer_parser.add_argument("--notes", help="Neue Bemerkung")
+    upd_transfer_parser.add_argument(
+        "--clear-notes", action="store_true", help="Entfernt Bemerkung"
+    )
+    upd_transfer_parser.set_defaults(func=cmd_update_transfer)
 
     for booking_parser in (
         add_expense_parser,
@@ -692,12 +786,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     del_private_parser.set_defaults(func=cmd_delete_private_transfer)
 
+    # delete transfer
+    del_transfer_parser = delete_subparsers.add_parser("transfer", help="Internen Transfer löschen")
+    del_transfer_parser.add_argument("id", type=int, help="ID des internen Transfers")
+    del_transfer_parser.add_argument("--force", action="store_true", help="Keine Rückfrage")
+    del_transfer_parser.add_argument(
+        "--purge", action="store_true", help="Endgültig löschen (Purge statt Papierkorb)"
+    )
+    del_transfer_parser.set_defaults(func=cmd_delete_transfer)
+
     # --- restore ---
     restore_parser = subparsers.add_parser("restore", help="Stellt gelöschten Datensatz wieder her")
     restore_parser.add_argument("id", type=int, help="ID des wiederherzustellenden Eintrags")
     restore_parser.add_argument(
         "--table",
-        choices=["expenses", "income", "private_transfers"],
+        choices=["expenses", "income", "private_transfers", "internal_transfers"],
         help="Tabelle des Eintrags (optional, wird sonst automatisch ermittelt)",
     )
     restore_parser.set_defaults(func=cmd_restore)
@@ -824,6 +927,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reconcile_private_parser.set_defaults(func=cmd_reconcile_private)
 
+    reconcile_account_parser = reconcile_subparsers.add_parser(
+        "account",
+        help="Prüft Kontobewegungen, offene Transferseiten und Salden eines Betriebskontos",
+    )
+    reconcile_account_parser.add_argument("account", help="Name des Betriebskontos")
+    reconcile_account_parser.add_argument("--year", type=int, required=True, help="Jahr")
+    reconcile_account_parser.add_argument("--month", type=int, help="Optionaler Monat (1-12)")
+    reconcile_account_parser.add_argument(
+        "--opening-balance", help="Anfangssaldo der Periode in EUR"
+    )
+    reconcile_account_parser.add_argument(
+        "--closing-balance", help="Tatsächlicher Endsaldo der Periode in EUR"
+    )
+    reconcile_account_parser.add_argument(
+        "--format", choices=["table", "json"], default="table", help="Ausgabeformat"
+    )
+    reconcile_account_parser.set_defaults(func=cmd_reconcile_account)
+
     # --- query ---
     query_parser = subparsers.add_parser(
         "query",
@@ -841,7 +962,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("id", type=int, help="Datensatz-ID")
     audit_parser.add_argument(
         "--table",
-        choices=["expenses", "income", "private_transfers"],
+        choices=["expenses", "income", "private_transfers", "internal_transfers"],
         default="expenses",
         help="Tabelle (default: expenses)",
     )

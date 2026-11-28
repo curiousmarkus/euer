@@ -11,6 +11,11 @@ from .duplicates import DuplicateAction, find_all_exact_duplicates
 from .entertainment import resolve_entertainment_fields
 from .errors import RecordNotFoundError, ValidationError
 from .eur import category_key_for_name, is_entertainment_category
+from .internal_transfers import (
+    ensure_expense_not_linked_to_active_transfer,
+    unlink_deleted_transfer_fees,
+    validate_linked_expense_update,
+)
 from .models import Expense, LedgerAccount
 from .private_classification import classify_expense_private_paid
 from .utils import get_optional, hash_date, normalize_account_name, resolve_dates
@@ -1118,6 +1123,15 @@ def update_expense(
                 suffix_idx += 1
                 new_hash = f"{base_hash}#{suffix_idx}"
 
+    validate_linked_expense_update(
+        conn,
+        expense_id=record_id,
+        new_account=new_account,
+        new_amount_eur=new_amount,
+        new_payment_date=new_payment_date,
+        new_is_private_paid=new_is_private_paid,
+    )
+
     conn.execute(
         """UPDATE expenses SET
            receipt_name = ?, payment_date = ?, invoice_date = ?, invoice_number = ?, vendor = ?,
@@ -1227,7 +1241,14 @@ def delete_expense(
     old_data = row_to_dict(row)
     record_uuid = row["uuid"]
 
+    ensure_expense_not_linked_to_active_transfer(
+        conn,
+        expense_id=record_id,
+        action_label="endgültig gelöscht werden" if purge else "gelöscht werden",
+    )
+
     if purge:
+        unlink_deleted_transfer_fees(conn, expense_id=record_id, audit_user=audit_user)
         linked = conn.execute(
             "SELECT * FROM private_transfers WHERE related_expense_id = ?", (record_id,)
         ).fetchall()

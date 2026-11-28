@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from ..config import get_audit_user, load_config
+from ..config import get_audit_user, get_private_accounts, load_config
 from ..db import get_db_connection
 from ..services.errors import RecordNotFoundError, ValidationError
 from ..services.undo import (
@@ -59,6 +59,9 @@ def cmd_undo(args) -> None:
         result = undo_mutation(
             conn,
             audit_id=entry["id"],
+            private_accounts=get_private_accounts(config)
+            if entry["table_name"] == "internal_transfers"
+            else None,
             audit_user=audit_user,
         )
     except (RecordNotFoundError, ValidationError) as exc:

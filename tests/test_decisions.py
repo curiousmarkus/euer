@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 from tests.cli_test_base import BaseCLITestCase
 
@@ -273,7 +274,10 @@ class DecisionTestCase(BaseCLITestCase):
         from euercli.schema import DECISION_COLUMNS
 
         # Ein alter Stand mit einem ursprünglichen Audit-Ereignis ohne Nachweisfelder.
+        self.db_path = self.root / "legacy.db"
         with closing(sqlite3.connect(self.db_path)) as conn:
+            fixture = Path(__file__).parent / "fixtures" / "schema_011.sql"
+            conn.executescript(fixture.read_text(encoding="utf-8"))
             for table in ("expenses", "income", "private_transfers"):
                 for field in DECISION_COLUMNS:
                     conn.execute(f"ALTER TABLE {table} DROP COLUMN {field}")
@@ -290,7 +294,7 @@ class DecisionTestCase(BaseCLITestCase):
             conn.commit()
         plan = self.run_cli(["init", "--dry-run", "--json"], check=True)
         pending = json.loads(plan.stdout)["pending_migrations"]
-        self.assertEqual([m["id"] for m in pending], ["011_booking_decisions"])
+        self.assertEqual(pending[0]["id"], "011_booking_decisions")
         self.assertEqual(pending[0]["affected_count"], 1)
         self.run_cli(["init"], check=True)
         missing = self.explain("income")

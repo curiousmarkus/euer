@@ -275,8 +275,12 @@ class InvoiceNumberTestCase(BaseCLITestCase):
                     ["list", table, "--year", "2026", "--format", "csv"], check=True
                 ).stdout
             )
-            self.assertEqual(rows[0][-1], "Rechnungsnummer")
-            self.assertEqual(rows[1][-1], "R-17")
+            if table == "expenses":
+                self.assertEqual(rows[0][-1], "Rechnungsnummer")
+                self.assertEqual(rows[1][-1], "R-17")
+            else:
+                inv_idx = rows[0].index("Rechnungsnummer")
+                self.assertEqual(rows[1][inv_idx], "R-17")
 
             self.run_cli(["update", kind, "1", "--invoice-number", "R-18"], check=True)
             with closing(sqlite3.connect(self.db_path)) as conn:

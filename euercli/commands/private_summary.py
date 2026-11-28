@@ -22,23 +22,34 @@ def print_private_summary(conn, year: int) -> None:
     print(f"Privateinlagen{deposit_line}:")
     print(
         "  "
-        f"{'Sacheinlagen (persistiert in expenses):':<46}"
+        f"{'Sacheinlagen (expenses, ' + str(summary['deposits_private_paid_count']) + '):':<48}"
         f"{summary['deposits_private_paid']:>10.2f} EUR"
     )
-    print(f"  {'Direkte Einlagen (private_transfers):':<46}{summary['deposits_direct']:>10.2f} EUR")
-    print("  " + "-" * 58)
-    print(f"  {'GESAMT Privateinlagen:':<46}{summary['deposits_total']:>10.2f} EUR")
+    print(
+        "  "
+        f"{'Direkte Einlagen (private_transfers, ' + str(summary['deposits_direct_count']) + '):':<48}"
+        f"{summary['deposits_direct']:>10.2f} EUR"
+    )
+    print("  " + "-" * 60)
+    print(f"  {'GESAMT Privateinlagen:':<48}{summary['deposits_total']:>10.2f} EUR")
     print()
 
     print(f"Privatentnahmen{withdrawal_line}:")
     print(
-        f"  {'Direkte Entnahmen (private_transfers):':<46}{summary['withdrawals_total']:>10.2f} EUR"
+        "  "
+        f"{'Direkte Entnahmen (private_transfers, ' + str(summary['withdrawals_direct_count']) + '):':<48}"
+        f"{summary['withdrawals_direct']:>10.2f} EUR"
     )
-    print("  " + "-" * 58)
-    print(f"  {'GESAMT Privatentnahmen:':<46}{summary['withdrawals_total']:>10.2f} EUR")
+    print(
+        "  "
+        f"{'Privat vereinnahmt (income, ' + str(summary['withdrawals_private_received_count']) + '):':<48}"
+        f"{summary['withdrawals_private_received']:>10.2f} EUR"
+    )
+    print("  " + "-" * 60)
+    print(f"  {'GESAMT Privatentnahmen:':<48}{summary['withdrawals_total']:>10.2f} EUR")
     print()
-    print("  " + "=" * 58)
-    print(f"  {'SALDO (Einlagen - Entnahmen):':<46}{summary['balance']:>10.2f} EUR")
+    print("  " + "=" * 60)
+    print(f"  {'SALDO (Einlagen - Entnahmen):':<48}{summary['balance']:>10.2f} EUR")
 
 
 def cmd_private_summary(args):

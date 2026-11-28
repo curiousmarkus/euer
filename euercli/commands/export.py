@@ -144,6 +144,7 @@ def _cmd_export(args):
                 output_dir / f"EÜR{exp_suffix}_Einnahmen.csv",
                 output_dir / f"EÜR{exp_suffix}_PrivateTransfers.csv",
                 output_dir / f"EÜR{exp_suffix}_Sacheinlagen.csv",
+                output_dir / f"EÜR{exp_suffix}_Umbuchungen.csv",
             ]
         else:
             planned_targets = [
@@ -182,10 +183,17 @@ def _cmd_export(args):
         private_filter = "WHERE p.deleted_at IS NULL AND strftime('%Y', p.date) = ?"
         private_params = (str(year),)
         sacheinlagen_filter = (
-            "WHERE e.deleted_at IS NULL AND e.is_private_paid = 1 "
-            "AND strftime('%Y', COALESCE(e.payment_date, e.invoice_date)) = ?"
+            "WHERE e.deleted_at IS NULL AND e.is_private_paid = 1 AND e.payment_date IS NOT NULL "
+            "AND strftime('%Y', e.payment_date) = ?"
         )
         sacheinlagen_params = (str(year),)
+        transfers_filter = (
+            "WHERE t.deleted_at IS NULL AND ("
+            "(t.source_date IS NOT NULL AND strftime('%Y', t.source_date) = ?) "
+            "OR (t.target_date IS NOT NULL AND strftime('%Y', t.target_date) = ?)"
+            ")"
+        )
+        transfers_params: tuple[str, ...] = (str(year), str(year))
     else:
         year_filter = "WHERE e.deleted_at IS NULL"
         year_params = ()
@@ -193,8 +201,12 @@ def _cmd_export(args):
         income_params = ()
         private_filter = "WHERE p.deleted_at IS NULL"
         private_params = ()
-        sacheinlagen_filter = "WHERE e.deleted_at IS NULL AND e.is_private_paid = 1"
+        sacheinlagen_filter = (
+            "WHERE e.deleted_at IS NULL AND e.is_private_paid = 1 AND e.payment_date IS NOT NULL"
+        )
         sacheinlagen_params = ()
+        transfers_filter = "WHERE t.deleted_at IS NULL"
+        transfers_params = ()
 
     with closing(get_db_connection(db_path, read_only=True)) as conn:
         # Eine Lesetransaktion bindet alle Abfragen und das Backup an denselben Stand.
@@ -205,13 +217,26 @@ def _cmd_export(args):
             ).fetchone()
             is not None
         )
+        has_internal_transfers = (
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='internal_transfers'"
+            ).fetchone()
+            is not None
+        )
         expense_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(expenses)").fetchall()
+        }
+        income_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(income)").fetchall()
         }
         has_private_expense_cols = {
             "is_private_paid",
             "private_classification",
         }.issubset(expense_columns)
+        has_private_income_cols = {
+            "is_private_received",
+            "private_classification",
+        }.issubset(income_columns)
 
         # Ausgaben laden
         expenses = conn.execute(
@@ -228,11 +253,16 @@ def _cmd_export(args):
         ).fetchall()
 
         # Einnahmen laden
+        priv_inc_select = (
+            "i.is_private_received, i.private_classification"
+            if has_private_income_cols
+            else "0 AS is_private_received, 'none' AS private_classification"
+        )
         income = conn.execute(
-            f"""SELECT i.receipt_name, i.payment_date, i.invoice_date, i.invoice_number, i.source,
+            f"""SELECT i.id, i.receipt_name, i.payment_date, i.invoice_date, i.invoice_number, i.source,
                       c.name as category, c.eur_key,
                       i.amount_eur, i.account, i.ledger_account, i.foreign_amount, i.notes,
-                      i.vat_output, i.vat_rate, i.vat_code
+                      i.vat_output, i.vat_rate, i.vat_code, {priv_inc_select}
                FROM income i
                LEFT JOIN categories c ON i.category_id = c.id
                {income_filter}
@@ -240,17 +270,38 @@ def _cmd_export(args):
             income_params,
         ).fetchall()
 
+        private_transfers = []
         if has_private_transfers:
-            private_transfers = conn.execute(
-                f"""SELECT p.id, p.date, p.type, p.amount_eur, p.description,
-                          p.notes, p.related_expense_id
-                   FROM private_transfers p
-                   {private_filter}
-                   ORDER BY p.date, p.id""",
-                private_params,
-            ).fetchall()
-        else:
-            private_transfers = []
+            private_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(private_transfers)")
+            }
+            account_column = "p.account" if "account" in private_columns else "NULL"
+            private_transfers.extend(
+                conn.execute(
+                    f"""SELECT p.id, p.date, p.type, p.amount_eur, p.description,
+                           p.notes, p.related_expense_id, {account_column} AS account,
+                           'direct' AS source
+                    FROM private_transfers p {private_filter}
+                    ORDER BY p.date, p.id""",
+                    private_params,
+                )
+            )
+        for item in income:
+            if item["is_private_received"] and item["payment_date"]:
+                private_transfers.append(
+                    {
+                        "id": None,
+                        "date": item["payment_date"],
+                        "type": "withdrawal",
+                        "amount_eur": item["amount_eur"],
+                        "description": item["source"],
+                        "notes": item["notes"],
+                        "related_expense_id": None,
+                        "account": item["account"],
+                        "source": f"income:{item['id']}",
+                    }
+                )
+        private_transfers.sort(key=lambda row: row["date"])
 
         if has_private_expense_cols:
             sacheinlagen = conn.execute(
@@ -260,11 +311,25 @@ def _cmd_export(args):
                    FROM expenses e
                    LEFT JOIN categories c ON e.category_id = c.id
                    {sacheinlagen_filter}
-                   ORDER BY COALESCE(e.payment_date, e.invoice_date), e.id""",
+                   ORDER BY e.payment_date, e.id""",
                 sacheinlagen_params,
             ).fetchall()
         else:
             sacheinlagen = []
+
+        if has_internal_transfers:
+            internal_transfers = conn.execute(
+                f"""SELECT t.id, t.uuid, t.source_account, t.target_account, t.amount_eur,
+                          t.source_date, t.target_date, t.reference,
+                          e.uuid AS fee_expense_uuid, t.notes
+                   FROM internal_transfers t
+                   LEFT JOIN expenses e ON t.fee_expense_id = e.id
+                   {transfers_filter}
+                   ORDER BY COALESCE(t.source_date, t.target_date), t.id""",
+                transfers_params,
+            ).fetchall()
+        else:
+            internal_transfers = []
 
         db_snapshot_hash = compute_db_snapshot_hash(conn) if is_versioned else ""
 
@@ -396,6 +461,8 @@ def _cmd_export(args):
                         "Umsatzsteuer",
                         "Steuersatz",
                         "Steuerklasse",
+                        "is_private_received",
+                        "private_classification",
                     ]
                 )
                 for r in income:
@@ -417,6 +484,8 @@ def _cmd_export(args):
                             f"{r['vat_output']:.2f}" if r["vat_output"] else "",
                             f"{r['vat_rate']:g}" if r["vat_rate"] is not None else "",
                             r["vat_code"] or "",
+                            "1" if r["is_private_received"] else "0",
+                            r["private_classification"] or "none",
                         ]
                     )
 
@@ -432,6 +501,8 @@ def _cmd_export(args):
                         "Beschreibung",
                         "Bemerkung",
                         "related_expense_id",
+                        "Konto",
+                        "source",
                     ]
                 )
                 for r in private_transfers:
@@ -444,6 +515,8 @@ def _cmd_export(args):
                             r["description"],
                             r["notes"] or "",
                             r["related_expense_id"] or "",
+                            r["account"] or "",
+                            r["source"],
                         ]
                     )
 
@@ -470,9 +543,45 @@ def _cmd_export(args):
                             r["invoice_date"] or "",
                             r["vendor"],
                             r["category"] or "",
-                            f"{abs(r['amount_eur']):.2f}",
+                            f"{-r['amount_eur']:.2f}",
                             r["account"] or "",
                             r["private_classification"] or "",
+                        ]
+                    )
+
+            umbuchungen_tmp = make_target_path(f"EÜR{exp_suffix}_Umbuchungen.csv")
+            with open(umbuchungen_tmp, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    [
+                        "type",
+                        "uuid",
+                        "source_account",
+                        "target_account",
+                        "source_date",
+                        "target_date",
+                        "amount_eur",
+                        "reference",
+                        "fee_expense_uuid",
+                        "notes",
+                        "status",
+                    ]
+                )
+                for r in internal_transfers:
+                    status = "complete" if (r["source_date"] and r["target_date"]) else "pending"
+                    writer.writerow(
+                        [
+                            "transfer",
+                            r["uuid"],
+                            r["source_account"],
+                            r["target_account"],
+                            r["source_date"] or "",
+                            r["target_date"] or "",
+                            f"{r['amount_eur']:.2f}",
+                            r["reference"] or "",
+                            r["fee_expense_uuid"] or "",
+                            r["notes"] or "",
+                            status,
                         ]
                     )
 
@@ -569,6 +678,8 @@ def _cmd_export(args):
                     "Umsatzsteuer",
                     "Steuersatz",
                     "Steuerklasse",
+                    "is_private_received",
+                    "private_classification",
                 ]
             )
             for r in income:
@@ -590,6 +701,8 @@ def _cmd_export(args):
                         r["vat_output"] if r["vat_output"] else None,
                         r["vat_rate"] if r["vat_rate"] is not None else None,
                         r["vat_code"] or "",
+                        1 if r["is_private_received"] else 0,
+                        r["private_classification"] or "none",
                     ]
                 )
             wb.save(inc_tmp)
@@ -607,6 +720,8 @@ def _cmd_export(args):
                     "Beschreibung",
                     "Bemerkung",
                     "related_expense_id",
+                    "Konto",
+                    "source",
                 ]
             )
             for r in private_transfers:
@@ -619,6 +734,8 @@ def _cmd_export(args):
                         r["description"],
                         r["notes"] or "",
                         r["related_expense_id"] or None,
+                        r["account"] or None,
+                        r["source"],
                     ]
                 )
 
@@ -643,9 +760,43 @@ def _cmd_export(args):
                         r["invoice_date"] or "",
                         r["vendor"],
                         r["category"] or "",
-                        abs(r["amount_eur"]),
+                        -r["amount_eur"],
                         r["account"] or "",
                         r["private_classification"] or "",
+                    ]
+                )
+
+            ws3 = wb.create_sheet("Umbuchungen")
+            ws3.append(
+                [
+                    "type",
+                    "uuid",
+                    "source_account",
+                    "target_account",
+                    "source_date",
+                    "target_date",
+                    "amount_eur",
+                    "reference",
+                    "fee_expense_uuid",
+                    "notes",
+                    "status",
+                ]
+            )
+            for r in internal_transfers:
+                status = "complete" if (r["source_date"] and r["target_date"]) else "pending"
+                ws3.append(
+                    [
+                        "transfer",
+                        r["uuid"],
+                        r["source_account"],
+                        r["target_account"],
+                        r["source_date"] or "",
+                        r["target_date"] or "",
+                        r["amount_eur"],
+                        r["reference"] or "",
+                        r["fee_expense_uuid"] or "",
+                        r["notes"] or "",
+                        status,
                     ]
                 )
             wb.save(private_tmp)

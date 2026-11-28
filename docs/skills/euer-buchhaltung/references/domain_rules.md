@@ -420,17 +420,18 @@ zeigt, dass die Stellung des Zahlenden in der Leistungskette entscheidend sein
 kann; daraus folgt keine pauschale Einstufung für Bank-Cashback. Wenn die
 Bedingungen unklar bleiben, kläre den Sachverhalt vor der Buchung.
 
-### Zahlungskonten, Einnahmen und Geldtransfers
+### Zahlungskonten, Einnahmen, private Geldeingänge und interne Transfers
 
 - **Zahlungskonten bei Einnahmen (`--account`)**:
-  - Einnahmen fließen auf betriebliche Zahlungskonten (z. B. Geschäftskonto `giro`, Payment-Provider wie `stripe` oder `paypal`).
+  - Einnahmen fließen auf betriebliche Zahlungskonten (z. B. Geschäftskonto `giro`, Payment-Provider wie `stripe` oder `paypal`) oder im Ausnahmefall auf konfigurierte Privatkonten (`[accounts].private`).
   - Mit `--account <konto>` wird das Zahlungskonto explizit erfasst (z. B. `--account stripe`).
   - Fehlt die Angabe, greift automatisch das Standard-Zahlungskonto aus `[accounts].default` in der Konfiguration.
-  - Private Konten (`[accounts].private`, standardmäßig `privat`, `privateinlage`, `privatentnahme`) sind für betriebliche Einnahmen gesperrt (`unsupported_private_income_account`).
-- **Geldtransfers & Zahlungsdienstleister-Auszahlungen**:
-  - Wenn Payment-Provider wie Stripe, PayPal oder Amazon Guthaben auf das Geschäftskonto auskehren, handelt es sich um einen **reinen Geldtransit zwischen betrieblichen Finanzkonten**.
-  - Diese Auszahlungen dürfen **keinesfalls erneut als Einnahme gebucht werden**, da der Umsatz bereits bei Entstehung (Zufluss auf dem Stripe-/PayPal-Konto) als Einnahme erfasst wurde.
-  - Beim CSV-/JSONL-Import müssen explizite Transfers (z. B. `type="transfer"`) abgefangen und abgewiesen werden; sie dürfen niemals über das positive Betragsvorzeichen automatisch zu Einnahmen umgedeutet werden.
+  - Geht eine bezahlte Betriebseinnahme auf einem Privatkonto ein, wird sie als **Privateinnahme** klassifiziert (`is_private_received = 1`, `private_classification = "auto"`): Der Betriebserlös zählt in der EÜR genau einmal, zusätzlich wird für `private-summary` und `list private-transfers` dynamisch eine Privatentnahme abgeleitet. Spätere Weiterleitungen auf ein Geschäftskonto werden als einmaliger `private-deposit` (ohne erneuten Erlös) gebucht; ein 7-Tage-Weiterleitungs-Guard warnt oder blockiert ohne `--allow-duplicate` bei centgleicher Einnahme auf einem Geschäftskonto.
+- **Interne Geldtransfers & Zahlungsdienstleister-Auszahlungen (`euer add transfer` / `type="transfer"`)**:
+  - Wenn Payment-Provider wie Stripe, PayPal oder Amazon Guthaben auf das Geschäftskonto auskehren, ist das ein **reiner Geldtransit zwischen betrieblichen Finanzkonten** (`internal_transfers`) – EÜR- und USt-neutral.
+  - Beide beobachteten Seiten behalten jeweils ihr eigenes Wertstellungsdatum (`source_date` / `target_date`). Fehlt eine Gegenseite noch, bleibt der Transfer `pending`; eine spätere Importzeile desselben Vorgangs ergänzt die Gegenseite ohne Doppelbuchung.
+  - **Verarbeitungs- und Sammelrechnungsgebühren (z. B. Stripe):** Jede tatsächlich belastete Gebühr wird als eigene Ausgabe auf dem Providerkonto mit ihrem jeweiligen Wertstellungsdatum erfasst. Trifft später die Sammelrechnung ein, erhalten alle zugehörigen Gebührenbuchungen per `euer update expense` dieselbe Rechnungsnummer, dasselbe Rechnungsdatum und dieselbe Belegdatei (bei gleichem Centbetrag mehrerer Einzelgebühren derselben Rechnung ggf. mit `--allow-duplicate` bestätigen). Gesonderte Auszahlungsgebühren können zusätzlich mit `--fee-expense-id` am Transfer verknüpft werden.
+  - Mit `euer reconcile account <konto> --year YYYY` lassen sich Anfangs-/Endsaldo, Transfersalden, offene Transferseiten und nicht zugeordnete Vorgänge (`account IS NULL`) abgleichen.
 
 ### Entscheidungen nachvollziehen
 
@@ -448,8 +449,8 @@ und Undo zur Verfügung:
 
 1. **Papierkorb (Soft-Delete):** `euer delete` löscht Datensätze standardmäßig nicht physisch aus der Datenbank, sondern versieht sie mit einem Löschzeitstempel (`deleted_at`). Sie tauchen in normalen Listen und Auswertungen nicht mehr auf, können aber jederzeit wiederhergestellt werden:
    - `euer trash list` zeigt alle gelöschten Buchungen an.
-   - `euer restore <ID> --table expenses` holt eine gelöschte Ausgabe zurück; für andere Typen `income` oder `private_transfers` angeben.
-   - `euer delete expense <ID> --purge` (entsprechend `income` oder `private-transfer`) und `euer trash empty` entfernen Daten physisch. Vorher Ziel und Sicherung prüfen.
+   - `euer restore <ID> --table expenses` holt eine gelöschte Ausgabe zurück; für andere Typen `income`, `private_transfers` oder `internal_transfers` angeben.
+   - `euer delete expense <ID> --purge` (entsprechend `income`, `private-transfer` oder `transfer`) und `euer trash empty` entfernen Daten physisch. Vorher Ziel und Sicherung prüfen.
 2. **Undo-Funktion:** Wurde gerade ein falscher Befehl abgesetzt (z. B. fehlerhaftes `update`, versehentliches `add` oder `delete`), macht `euer undo` die letzte Mutation im Audit-Log rückgängig (mit Vorschau und Bestätigung bzw. per `euer undo --force`).
 
 #### Exportdateien existieren bereits

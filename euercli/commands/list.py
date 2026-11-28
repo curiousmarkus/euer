@@ -15,7 +15,12 @@ from ..services.eur import (
 )
 from ..services.expenses import list_expenses
 from ..services.income import list_income
-from ..services.private_transfers import get_private_paid_expenses, get_private_transfer_list
+from ..services.internal_transfers import list_internal_transfers
+from ..services.private_transfers import (
+    get_private_paid_expenses,
+    get_private_received_income,
+    get_private_transfer_list,
+)
 from ..utils import format_rc_type
 
 
@@ -461,6 +466,8 @@ def cmd_list_income(args):
                 "Bemerkung",
                 "Umsatzsteuer",
                 "Rechnungsnummer",
+                "is_private_received",
+                "private_classification",
             ]
         )
         for r in rows:
@@ -480,6 +487,8 @@ def cmd_list_income(args):
                     r.notes or "",
                     f"{r.vat_output:.2f}" if r.vat_output else "",
                     r.invoice_number or "",
+                    "1" if r.is_private_received else "0",
+                    r.private_classification,
                 ]
             )
     else:
@@ -720,9 +729,9 @@ def cmd_list_private_deposits(args):
             writer.writerow(
                 [
                     "",
-                    row.date,
+                    row.payment_date or "",
                     row.vendor,
-                    f"{abs(row.amount_eur):.2f}",
+                    f"{-row.amount_eur:.2f}",
                     f"Ausgabe #{row.id} (Sacheinlage)",
                     row.private_classification,
                 ]
@@ -747,10 +756,10 @@ def cmd_list_private_deposits(args):
         total += row.amount_eur
 
     for row in private_paid_expenses:
-        amount = abs(row.amount_eur)
+        amount = -row.amount_eur
         source = f"Ausgabe #{row.id}"
         print(
-            f"{'--':<5} {row.date:<12} {row.vendor[:30]:<30} {amount:>10.2f} "
+            f"{'--':<5} {(row.payment_date or ''):<12} {row.vendor[:30]:<30} {amount:>10.2f} "
             f"{source:<20} {row.private_classification:<12}"
         )
         total += amount
@@ -760,11 +769,12 @@ def cmd_list_private_deposits(args):
 
 
 def cmd_list_private_withdrawals(args):
-    """Listet Privatentnahmen."""
+    """Listet Privatentnahmen (direkt + privat vereinnahmte Einnahmen)."""
     db_path = Path(args.db)
     conn = get_db_connection(db_path)
     year = args.year or datetime.now().year
     transfers = get_private_transfer_list(conn, transfer_type="withdrawal", year=year)
+    private_received_income = get_private_received_income(conn, year=year)
     conn.close()
 
     if args.format == "csv":
@@ -774,22 +784,39 @@ def cmd_list_private_withdrawals(args):
             writer.writerow(
                 [row.id, row.date, row.description, f"{row.amount_eur:.2f}", "Direktbuchung"]
             )
+        for row in private_received_income:
+            writer.writerow(
+                [
+                    "",
+                    row.payment_date or "",
+                    row.source,
+                    f"{row.amount_eur:.2f}",
+                    f"Einnahme #{row.id} (Privatkonto)",
+                ]
+            )
         return
 
-    if not transfers:
+    if not transfers and not private_received_income:
         print("Keine Privatentnahmen gefunden.")
         return
 
     print(f"Privatentnahmen {year}")
     print("=" * 60)
-    print(f"{'ID':<5} {'Datum':<12} {'Beschreibung':<40} {'EUR':>10}")
-    print("-" * 72)
+    print(f"{'ID':<5} {'Datum':<12} {'Beschreibung':<30} {'EUR':>10} {'Quelle':<20}")
+    print("-" * 82)
     total = 0.0
     for row in transfers:
-        print(f"{row.id:<5} {row.date:<12} {row.description[:40]:<40} {row.amount_eur:>10.2f}")
+        print(
+            f"{row.id:<5} {row.date:<12} {row.description[:30]:<30} {row.amount_eur:>10.2f} {'Direktbuchung':<20}"
+        )
         total += row.amount_eur
-    print("-" * 72)
-    print(f"{'GESAMT':<59} {total:>10.2f}")
+    for row in private_received_income:
+        print(
+            f"{'--':<5} {(row.payment_date or ''):<12} {row.source[:30]:<30} {row.amount_eur:>10.2f} {f'Einnahme #{row.id}':<20}"
+        )
+        total += row.amount_eur
+    print("-" * 82)
+    print(f"{'GESAMT':<49} {total:>10.2f}")
 
 
 def cmd_list_private_transfers(args):
@@ -800,6 +827,7 @@ def cmd_list_private_transfers(args):
     deposits = get_private_transfer_list(conn, transfer_type="deposit", year=year)
     withdrawals = get_private_transfer_list(conn, transfer_type="withdrawal", year=year)
     private_paid_expenses = get_private_paid_expenses(conn, year=year)
+    private_received_income = get_private_received_income(conn, year=year)
     conn.close()
 
     if args.format == "csv":
@@ -814,9 +842,9 @@ def cmd_list_private_transfers(args):
                 [
                     "deposit",
                     "",
-                    row.date,
+                    row.payment_date or "",
                     row.vendor,
-                    f"{abs(row.amount_eur):.2f}",
+                    f"{-row.amount_eur:.2f}",
                     f"expense:{row.id}",
                 ]
             )
@@ -831,12 +859,25 @@ def cmd_list_private_transfers(args):
                     "direct",
                 ]
             )
+        for row in private_received_income:
+            writer.writerow(
+                [
+                    "withdrawal",
+                    "",
+                    row.payment_date or "",
+                    row.source,
+                    f"{row.amount_eur:.2f}",
+                    f"income:{row.id}",
+                ]
+            )
         return
 
     deposits_total = sum(row.amount_eur for row in deposits) + sum(
-        abs(row.amount_eur) for row in private_paid_expenses
+        -row.amount_eur for row in private_paid_expenses
     )
-    withdrawals_total = sum(row.amount_eur for row in withdrawals)
+    withdrawals_total = sum(row.amount_eur for row in withdrawals) + sum(
+        row.amount_eur for row in private_received_income
+    )
 
     print(f"Privateinlagen & Privatentnahmen {year}")
     print("=" * 50)
@@ -851,7 +892,7 @@ def cmd_list_private_transfers(args):
         )
     for row in private_paid_expenses:
         print(
-            f"{'--':<5} {row.date:<12} {row.vendor[:30]:<30} {abs(row.amount_eur):>10.2f} {f'Ausgabe #{row.id}':<20}"
+            f"{'--':<5} {(row.payment_date or ''):<12} {row.vendor[:30]:<30} {-row.amount_eur:>10.2f} {f'Ausgabe #{row.id}':<20}"
         )
     print("-" * 85)
     print(f"{'SUMME':<49} {deposits_total:>10.2f} EUR")
@@ -864,5 +905,107 @@ def cmd_list_private_transfers(args):
         print(
             f"{row.id:<5} {row.date:<12} {row.description[:30]:<30} {row.amount_eur:>10.2f} {'Direktbuchung':<20}"
         )
+    for row in private_received_income:
+        print(
+            f"{'--':<5} {(row.payment_date or ''):<12} {row.source[:30]:<30} {row.amount_eur:>10.2f} {f'Einnahme #{row.id}':<20}"
+        )
     print("-" * 85)
     print(f"{'SUMME':<49} {withdrawals_total:>10.2f} EUR")
+
+
+def cmd_list_transfers(args):
+    """Listet interne Transfers zwischen Betriebskonten."""
+    db_path = Path(args.db)
+    conn = get_db_connection(db_path)
+
+    trash = getattr(args, "trash", False)
+    year = args.year if (trash and args.year is None) else (args.year or datetime.now().year)
+
+    rows = list_internal_transfers(
+        conn,
+        year=year,
+        month=args.month,
+        account=getattr(args, "account", None),
+        trash_only=trash,
+    )
+    conn.close()
+
+    if args.format == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(
+            [
+                "id",
+                "uuid",
+                "source_account",
+                "target_account",
+                "source_date",
+                "target_date",
+                "amount_eur",
+                "reference",
+                "fee_expense_id",
+                "status",
+                "notes",
+            ]
+        )
+        for r in rows:
+            writer.writerow(
+                [
+                    r.id,
+                    r.uuid,
+                    r.source_account,
+                    r.target_account,
+                    r.source_date or "",
+                    r.target_date or "",
+                    f"{r.amount_eur:.2f}",
+                    r.reference or "",
+                    r.fee_expense_id if r.fee_expense_id is not None else "",
+                    r.status,
+                    r.notes or "",
+                ]
+            )
+        return
+
+    if not rows:
+        print("Keine internen Transfers gefunden.")
+        return
+
+    complete_rows = [r for r in rows if r.status == "complete"]
+    pending_rows = [r for r in rows if r.status == "pending"]
+
+    def _print_group(title: str, items: list) -> None:
+        print(title)
+        row_fmt = "{id:<5} {src:<12} {dst:<12} {sdate:<12} {tdate:<12} {amt:>10} {ref:<16} {fee:<6} {status:<10}"
+        header = row_fmt.format(
+            id="ID",
+            src="Quelle",
+            dst="Ziel",
+            sdate="Quell-Datum",
+            tdate="Ziel-Datum",
+            amt="EUR",
+            ref="Referenz",
+            fee="Gebühr",
+            status="Status",
+        )
+        print(header)
+        print("-" * len(header))
+        for r in items:
+            print(
+                row_fmt.format(
+                    id=r.id,
+                    src=r.source_account[:12],
+                    dst=r.target_account[:12],
+                    sdate=r.source_date or "offen",
+                    tdate=r.target_date or "offen",
+                    amt=f"{r.amount_eur:.2f}",
+                    ref=(r.reference or "")[:16],
+                    fee=str(r.fee_expense_id) if r.fee_expense_id is not None else "",
+                    status=r.status,
+                )
+            )
+
+    if complete_rows:
+        _print_group(f"Interne Transfers {year}:", complete_rows)
+    if pending_rows:
+        if complete_rows:
+            print()
+        _print_group(f"Offene Transfers (Pending) {year}:", pending_rows)

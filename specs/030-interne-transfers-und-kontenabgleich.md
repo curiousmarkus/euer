@@ -2,7 +2,9 @@
 
 ## Status
 
-Offen
+Implementiert
+
+Ziel ist der nächste gemeinsame Release mit Spec 023.
 
 ## Ziel, Zuständigkeiten und gemeinsamer Release
 
@@ -25,7 +27,6 @@ erst nach End-to-End-Abnahme. Versionsnummern werden bei Release-Vorbereitung
 festgelegt; eine Implementierungsreihenfolge ersetzt keine Release-Abnahme.
 
 ## Gemeinsame Abgrenzung
-
 
 Interne Transfers bilden Geldbewegungen zwischen zwei betrieblichen Eigenkonten
 ab. Sie verändern weder EÜR-Ergebnis noch UStVA. Provider-Erlöse und Gebühren
@@ -51,8 +52,7 @@ als Einnahme, keine automatische Gebührenanlage, kein Fremdwährungstransit.
 
 ### Daten- und Validierungsvertrag
 
-Neue Tabelle `internal_transfers`; die konkrete SQL-Migration ist ein technischer
-Vorschlag und erhält erst nach Prüfung der Registry eine freie Nummer.
+Die neue Tabelle `internal_transfers` gehört zur gemeinsamen Migration 012 (Abschnitt C).
 
 | Feld | Verbindliches Verhalten |
 | --- | --- |
@@ -76,22 +76,80 @@ Beträge dürfen nicht durch `abs()` aus widersprüchlichen Angaben repariert we
 Einlagen/Entnahmen in einem konkreten Kontenabgleich zugeordnet werden können.
 Bestehende `add private-deposit`, `add private-withdrawal` und
 `update private-transfer` erhalten `--account`; Update zusätzlich
-`--clear-account`. Altbestand bleibt NULL. Ein fehlendes Konto wird im
+`--clear-account`. Ein angegebenes Konto folgt derselben Normalisierung und
+Privatkontenprüfung wie ein Transferendpunkt. Weglassen bei Create und explizites
+Leeren ergeben NULL, Weglassen bei Update erhält den bisherigen Wert.
+Altbestand bleibt NULL. Ein fehlendes Konto wird im
 Kontenabgleich als Zuordnungslücke angezeigt, nicht einem Default zugeschlagen.
 Die bestehenden Privatübersichten und DATEV-Fallbacks bleiben für Altbestand
 kompatibel; ein explizites Konto wird im DATEV-Export regulär aufgelöst.
 
-### Gebühren und Lebenszyklus
+### Stripe-Auszahlungen und Gebührenrechnungen
 
-Beispiel: +1.000 EUR Einnahme auf Stripe, -29 EUR Gebührenausgabe auf Stripe,
-971 EUR Transfer nach Giro. Stripe-Bewegung: `1000 + (-29) - 971 = 0`.
+Zahlt ein Kunde seine Rechnung über 50 EUR und behält Stripe bei dieser
+Zahlung 2 EUR ein, werden auf dem Konto `stripe` am Zahlungstag zwei Beträge
+erfasst. Die Einnahme über **+50 EUR** trägt die Nummer und den Beleg der
+Kundenrechnung. Wurde die Rechnung bereits als offen erfasst, erhält dieselbe
+Einnahme das Zahlungsdatum. Die Ausgabe über **−2 EUR** gehört zu Stripe.
+Der Stripe-Transaktionsbericht weist den Zahlbetrag, die Gebühr und die
+Nettogutschrift von **48 EUR** aus. Diese 48 EUR sind die Saldoänderung aus
+beiden Buchungen. Die spätere Stripe-Gebührenrechnung wird an der vorhandenen
+Ausgabe ergänzt. Damit bleiben beide Rechnungen ihrem jeweiligen Vorgang zugeordnet.
+
+Erst der tatsächliche Abgang Richtung Giro löst einen Transfer aus. Bei
+Anfangssaldo 0 EUR bleiben nach einer Auszahlung von 30 EUR noch 18 EUR
+auf Stripe, bei Auszahlung der gesamten 48 EUR verbleiben 0 EUR. Bestand aus
+weiteren Zahlungen kann auch einen höheren Auszahlungsbetrag decken.
+Die bei der Kundenzahlung einbehaltenen 2 EUR bleiben in allen Fällen
+unabhängig von der Auszahlung. Deren `fee_expense_id` bleibt hier leer.
+
+Jede tatsächliche Auszahlung erhält genau einen Transfer mit Auszahlungsreferenz
+und beobachteten Wertstellungen. Eine untermonatliche Teilauszahlung lässt Guthaben
+auf Stripe stehen. Eine spätere Auszahlung kann dieses Guthaben zusammen mit
+neuen Eingängen aus weiteren Monaten auf das Girokonto übertragen.
+
+Verarbeitungsgebühren werden mit ihrer belegten Belastung auf dem Stripe-Konto
+erfasst. Eine spätere Sammelrechnung belegt diese Ausgaben. Mehrere Gebührenbuchungen
+können dieselbe Rechnungsnummer, dasselbe Rechnungsdatum und dieselbe Belegdatei
+tragen. Bereits erfasste Buchungen erhalten die Belegdaten per Update und behalten
+ihre Wertstellungen. Eine tatsächlich separat belastete Rechnungsposition wird als
+eigene Kontobewegung berücksichtigt. Bei einer ungeklärten Differenz zwischen
+Rechnung und Stripe-Bericht wird die Abweichung geprüft, bevor eine Ausgabe erfasst wird.
+
+Die Auszahlungen bleiben auch ohne Gebührenverweis vollständig abgleichbar.
+`fee_expense_id` dient der **eindeutig der einzelnen Auszahlung zugehörigen
+Gebühr**, etwa einer separat ausgewiesenen Auszahlungsgebühr. Reguläre
+Verarbeitungsgebühren und Sammelrechnungen bleiben bei ihren Ausgaben. Der
+Kontenabgleich benötigt keine Verteilung dieser Beträge auf einzelne Auszahlungen.
+Für die Zusammensetzung automatischer Auszahlungen dient der Stripe-Auszahlungsbericht
+mit Payout-ID, für manuelle Auszahlungen der Saldenbericht. Aus dem Monatsbetrag
+allein lässt sich die Zusammensetzung einer Auszahlung nicht ableiten.
+[Stripe-Auszahlungsbericht](https://docs.stripe.com/reports/payout-reconciliation)
+
+| Zeitraum | Einnahmen auf Stripe | Gebührenbelastungen | Stripe-Auszahlungen | Stripe-Endsaldo |
+| --- | ---: | ---: | ---: | ---: |
+| Januar ab 0 EUR | 1.000 EUR | −12 und −18 EUR | 400 und 300 EUR | 270 EUR |
+| Februar ab 270 EUR | 200 EUR | −6 EUR | 464 EUR am 28.02. | 0 EUR |
+
+Die im Februar ausgestellte Januarrechnung über 30 EUR belegt die beiden
+Januarbelastungen. Trifft die letzte Auszahlung am 02.03. auf dem Girokonto
+ein, erscheinen dort 464 EUR erst im März. DATEV exportiert die Gebühren nach
+ihren jeweiligen Zahlungsdaten und jede beobachtete Transferseite nach ihrer
+eigenen Wertstellung. Im selben Exportpaket genügt eine Kopie des gemeinsamen Belegs.
+
+### Gebührenverweis und Lebenszyklus
+
+Sonderfall einer ausdrücklich für die Auszahlung berechneten Gebühr:
++1.000 EUR Einnahme auf Stripe, −29 EUR ausgewiesene Auszahlungsgebühr auf
+Stripe, 971 EUR Transfer nach Giro. Stripe-Bewegung: `1000 + (-29) - 971 = 0`.
 Die Gebühr wird ausschließlich über die Ausgabe erfolgswirksam.
 
 `--fee-expense-id ID` verknüpft eine bereits separat erfasste Gebührenausgabe.
 Es gibt kein `--fee`, keine implizite Ausgabe und kein redundantes `fee_eur`.
 Eine Ausgabe darf höchstens einem aktiven Transfer zugeordnet sein; bestehende
-Betrags-/Steuerregeln der Ausgaben gelten unverändert. Falsches Konto, unbezahlte,
-gelöschte oder bereits verknüpfte Ausgabe: Fehler vor Mutation.
+Betrags-/Steuerregeln der Ausgaben gelten unverändert. Nur ein negativer,
+betrieblich bezahlter Aufwand auf dem Quellkonto ist als Gebühr zulässig.
+Unbezahlte, gelöschte oder bereits aktiv verknüpfte Ausgaben werden abgewiesen.
 
 Update von Quellkonto oder Gebührenverweis validiert die Zuordnung erneut.
 Transfer-Delete löscht die Gebührenausgabe nicht; Restore prüft die Zuordnung
@@ -103,12 +161,13 @@ vollständigen Batch zurück, Dry-Run verändert weder Daten noch Audit.
 
 ### CLI und Kontenabgleich
 
-Neue Commands (noch nicht implementiert):
+CLI-Beispiele:
 
 ```bash
 euer add transfer --from stripe --to giro --amount 971.00 \
   --date 2026-03-01 --target-date 2026-03-03 \
-  --reference po_12345 --fee-expense-id 42
+  --reference po_12345
+# Nur bei einer gesonderten Auszahlungsgebühr: zusätzlich --fee-expense-id ID.
 # Auch nur --target-date ist zulässig, wenn zuerst der Eingang bekannt ist.
 euer list transfers --year 2026 --account giro --format csv
 euer update transfer 1 --target-date 2026-03-03
@@ -116,13 +175,29 @@ euer delete transfer 1
 ```
 
 `--date` bezeichnet `source_date`. Update unterstützt beide Konten, Betrag,
-beide Daten, Referenz, Notiz und Gebührenverweis; optionale Felder erhalten
-explizite `--clear-*`-Optionen. Beide Daten zugleich löschen ist unzulässig.
+beide Daten, Referenz, Notiz und Gebührenverweis. Zum Leeren dienen
+`--clear-source-date`, `--clear-target-date`, `--clear-reference`,
+`--clear-notes` und `--clear-fee-expense`. Setzen und Leeren desselben Feldes
+im selben Aufruf ist ein Fehler. Fehlende Update-Argumente erhalten ihren Wert.
+Mindestens eine Wertstellung muss nach dem Update bekannt sein.
 Restore/Undo werden in die vorhandenen Commands integriert; `--purge` verwendet
 die bestehenden Schutzregeln und entfernt niemals die Gebührenausgabe.
 Jahresfilter bei Transfers: Datensatz anzeigen, wenn mindestens eine bekannte
 Seite in das Jahr fällt; Pending-Fälle gesondert zeigen. Nicht auf ein einziges
-Ersatzdatum reduzieren. CSV enthält beide Konten/Daten, Betrag, Status und UUID.
+Ersatzdatum reduzieren. `list transfers --format csv` enthält mindestens
+`id,uuid,source_account,target_account,source_date,target_date,amount_eur,reference,fee_expense_id,status`.
+Die Spalten sind über ihre Namen adressierbar, unbekannte Daten bleiben leer.
+Bei ID-Kollisionen mit Privatvorgängen bezeichnet der neue Schreibbefehl
+`update transfer` ausschließlich eine interne Umbuchung, `update private-transfer`
+weiterhin den Privatvorgang. `explain transfer` und `incomplete list --type transfer`
+behalten die Bedeutung aus Spec 023.
+`audit ID --table internal_transfers` und `restore ID --table internal_transfers`
+adressieren interne Transfers eindeutig. `undo` berücksichtigt sie in derselben
+Audit-Reihenfolge wie bisherige Buchungsarten. Für interne Transfers ist der
+Audit-Verlauf erforderlich. Die Nachweispflicht aus 023 gilt für die bisherigen
+drei Buchungstabellen. Eine Änderung von `private_transfers.account` oder der
+gespeicherten Privatklassifikation einer Einnahme (auch per Reconcile) veraltet einen
+vorhandenen Nachweis mit `fields_modified`. Undo restauriert den früheren Stand.
 
 ```bash
 euer reconcile account giro --year 2026 --month 3 \
@@ -153,10 +228,27 @@ Gebühren werden nicht zusätzlich aus der Verknüpfung addiert.
 
 Ausgabe (Tabelle/JSON) enthält Zeitraum, Komponenten, bekannte Bewegungen,
 Pending-Transfers, Zuordnungslücken und gegebenenfalls Salden/Abweichung.
-Status `matched` nur bei Cent-Abweichung 0 und ohne Zuordnungslücken;
-`mismatch` bei Abweichung, `needs_review` bei Zuordnungslücken, `movements_only`
-ohne Salden. Unzugeordnete bezahlte Datensätze im Zeitraum werden mit IDs genannt;
-Pending-Seiten erscheinen auch periodenübergreifend. Keine Mutation.
+Für `--format json` sind folgende Felder verbindlich. Beträge sind
+JSON-Zahlen in EUR und werden centgenau verglichen. Die sechs Komponenten sind
+signierte Beiträge zur Summe.
+
+| Feld | Bedeutung |
+| --- | --- |
+| `account`, `status` | Normalisiertes Betriebskonto und Status |
+| `components` | `income`, `expenses`, `transfer_in`, `transfer_out`, `deposits`, `withdrawals`; leere Komponenten sind 0 |
+| `movement_eur`, `expected_closing_balance`, `difference_eur` | Bewegung, erwarteter Endsaldo und Ist minus Soll. Ohne Salden sind die beiden letzten Werte null |
+| `pending_transfers` | Offene Transferseiten mit `uuid` und `missing_side` (`source` oder `target`) |
+| `unassigned` | Bezahlte, betrieblich relevante Datensätze ohne Konto im Zeitraum mit `table` und numerischer `id`. Privat klassifizierte Zahlungen sind keine Zuordnungslücke |
+
+Status in dieser Priorität: ohne Salden `movements_only`; bei Zuordnungslücke
+oder einer offenen, zeitlich unklaren Seite **auf dem abgefragten Konto**
+`needs_review`; sonst bei Abweichung `mismatch`, bei Differenz null `matched`.
+Alle Befunde und eine berechenbare Differenz bleiben auch bei `needs_review` sichtbar.
+Ein Pending erscheint auf beiden beteiligten Konten, wenn seine bekannte Seite im
+Zeitraum liegt. Auf dem Konto der fehlenden Seite erscheint es zusätzlich in
+Folgeperioden ab der bekannten Wertstellung, solange diese Seite ungeklärt ist.
+Eine vollständig beobachtete Umbuchung über Silvester ist in beiden Perioden
+zeitlich eindeutig. Der Abgleich liest ausschließlich.
 
 ### Import und Wiederimport
 
@@ -165,7 +257,7 @@ Pflicht: `amount_eur`, Quellkonto (`source_account`, Alias `account`),
 `target_account` und mindestens eines von `source_date` (Alias `date`) oder
 `target_date`. Beide Konten werden immer in Überweisungsrichtung geliefert;
 die empfangende Kontoauszugsseite darf sie nicht vertauschen. Optional:
-`reference`, `transfer_id`, `uuid`, `fee_expense_id`, `notes`. Transferimporte brauchen
+`reference`, `transfer_id`, `uuid`, `fee_expense_id`, `fee_expense_uuid`, `notes`. Transferimporte brauchen
 keine `party`, Kategorie oder USt-Felder; widersprüchliche Erlös-/Steuerfelder
 werden abgewiesen. Direkte Privatvorgänge bleiben die bestehenden Commands.
 
@@ -187,6 +279,31 @@ verwendet UUID als stabile Transferidentität und weist widersprüchliche IDs ab
 Numerische IDs sind nur innerhalb derselben Datenbank gültig; ein Export in
 eine andere DB muss über UUID zugeordnet werden und darf keine fremde ID binden.
 
+Für Importzeilen ist `transfer_id` ein expliziter **lokaler** Verweis. Eine vorgegebene
+unbekannte lokale ID ist ein Fehler. Gelieferte UUID, ID und Referenz müssen
+auf denselben Vorgang passen. Beim Transfer-CSV-Export für den Wiederimport
+ist `uuid` die portable Identität; eine eventuell ausgegebene Anzeige-ID `id`
+wird nie als `transfer_id` interpretiert. Eine unbekannte UUID darf als neue
+Identität angelegt werden, sofern kein aktiver oder gelöschter Treffer widerspricht.
+Fehlende/leer gelieferte Daten einer Importseite löschen keine bekannte Wertstellung.
+Ohne Referenz/UUID/ID wird nur ein eindeutiger exakter Treffer übersprungen;
+mehrere Treffer erfordern eine explizite Zuordnung. Ein gelöschter Treffer mit
+derselben UUID oder derselben Kontopaar-Referenz führt zum Konflikt mit ID.
+Widersprüchliche Aliaswerte in einer Zeile führen vor Mutation zum Fehler.
+
+Gebühren-IDs sind ebenfalls lokal. Die portable Transfer-Exportzeile enthält
+bei einer Gebührenverknüpfung die `fee_expense_uuid` anstelle der lokalen
+`fee_expense_id`. Beim Import muss diese UUID auf eine passende vorhandene
+Ausgabe zeigen; widersprüchliche Referenzen oder eine fehlende Ausgabe brechen
+den Batch ab. Die Transferzeile allein legt keine Gebühr an. Beim Wechsel
+der Datenbank muss die Gebühr mit ihrer ursprünglichen UUID bereits vorhanden
+sein, etwa in einer zuvor erstellten Datenbankkopie. Die Jahres-CSV enthält
+`type=transfer` und ist unmittelbar mit `euer import --format csv` einlesbar.
+Die zusätzliche CSV-Datei heißt `EÜR_<Jahr>_Umbuchungen.csv` (über alle Jahre
+`EÜR_Umbuchungen.csv`). Das Blatt `Umbuchungen` ergänzt die bestehende
+XLSX-Datei für Privatvorgänge. CSV und Blatt zeigen beide Wertstellungen und
+werden im versionierten Export mitgeprüft.
+
 ## B: Betriebliche Einnahmen auf Privatkonten
 
 ### Ziel und Produktgrenzen
@@ -207,8 +324,7 @@ Saldo ist kein eigenständiger rechtlicher Erstattungsanspruch.
 
 `income` behält sein normalisiertes `account`. Es erhält eine persistierte
 Privatklassifikation analog zum Ausgabenmodell: Kennzeichen `is_private_received`
-und Herkunft `private_classification` (`none` oder `auto`). Konkrete SQL-Namen
-werden mit dem Modell abgeglichen; Verhalten und Persistenz sind verbindlich.
+und Herkunft `private_classification` (`none` oder `auto`). Die Feldnamen sind verbindlich.
 Keine zusätzliche Entnahmetabelle, kein manuelles Override in diesem Umfang.
 
 Private Konten werden zentral nach derselben normalisierten Definition wie in
@@ -240,6 +356,8 @@ Notiz-/Beleg-/Betrags-/Datumsänderungen behalten die gespeicherte Klassifikatio
 Betrag/Datum wirken anschließend nach dem obigen Zahlungs-/Vorzeichenvertrag.
 Konto löschen setzt sie auf `none`; kein Default auf historische Updates.
 Ein späteres Setzen/Löschen des Zahlungsdatums aktiviert/deaktiviert die Wirkung.
+`update income ID --clear-payment-date` erfordert ein verbleibendes Rechnungsdatum
+und schließt ein gleichzeitig gesetztes Zahlungsdatum aus.
 
 Config-Änderungen verändern historische Klassifikationen nicht beim Lesen.
 `euer reconcile private [--year JJJJ] [--dry-run]` erweitert die bestehende
@@ -280,7 +398,14 @@ Bestehende ELSTER-Feldzuordnungen werden weiterverwendet; signierte Korrekturen
 werden nachvollziehbar ausgewiesen und nicht durch Betragsbildung verdeckt.
 Ein positiver Saldo bedeutet netto mehr Einlagen, ein negativer mehr Entnahmen.
 
-Gültige Erfassung mit vorhandenen CLI-Optionen:
+Bei `list private-transfers --format csv` bleibt die Spalte `source` nutzbar:
+abgeleitete Entnahmen erscheinen als `type=withdrawal`, `source=income:<ID>`
+mit signiertem Betrag, Sacheinlagen als `source=expense:<ID>`. Einlagen und
+Entnahmen aus `private_transfers` erscheinen weiter als `source=direct`.
+`summary --include-private`, Privatlisten, Jahres-CSV und XLSX verwenden dieselbe
+Zahlungsselektion und Vorzeichenregel wie `private-summary`.
+
+Beispiel nach Umsetzung:
 
 ```bash
 euer add income --source "Kunde Müller" --amount 1190.00 \
@@ -298,24 +423,37 @@ Privatklassifikation konsistent darstellen. Beim Wiederimport in dieselbe DB
 bleibt die gespeicherte Klassifikation des vorhandenen Datensatzes erhalten;
 kein zusätzlicher Privatvorgang oder Erlös. Neue Datensätze, auch in einer anderen
 DB, werden anhand der aktuellen geprüften Config klassifiziert. Importierte
-Klassifikationsfelder dürfen diese Validierung nicht überschreiben; eine
-Abweichung zur exportierten Klassifikation erzeugt einen Konflikt vor Mutation
-statt einer stillen Änderung. Der bestehende Dublettenvertrag bleibt maßgeblich;
+Klassifikationsfelder werden vor dem Schreiben und vor einem Dublettenskip
+validiert. Bei einer exakten Bestandsdublette müssen gelieferte Werte zur
+gespeicherten Klassifikation passen, bei einer Neuanlage zur aktuellen Config.
+Eine Abweichung bricht den Batch ab. Der bestehende Dublettenvertrag bleibt maßgeblich;
+`list income --format csv` und die Jahresexporte hängen `is_private_received`
+(0/1) und `private_classification` (none/auto) an die bisherigen Einnahmenspalten an.
+Eine exportierte Einnahmen-CSV mit diesen Klassifikationsspalten und `Quelle`
+wird auch bei einem negativen Korrekturbetrag als Einnahme wieder eingelesen.
+Für allgemeine Importzeilen ohne erkennbaren Buchungstyp gilt die bisherige
+Vorzeichenerkennung.
 Klassifikationsfelder sind kein Herkunftsnachweis. Diese Spec führt keine neue
 Importherkunft oder allgemeine UUID-Importverwaltung ein.
 
 ### Schutz vor erneuter Erlöserfassung
 
 Bei Create/Import einer positiven, bezahlten Einnahme auf einem Betriebskonto
-mit gleichem Centbetrag wie eine aktive, bezahlte Privateinnahme innerhalb der
-vorherigen sieben Kalendertage entsteht ein möglicher Weiterleitungsfall.
+mit gleichem Centbetrag wie eine aktive, bezahlte Privateinnahme am selben Tag
+oder in den sieben Kalendertagen davor entsteht ein möglicher Weiterleitungsfall.
 Ein vorhandener passender Kandidat erzeugt Prüfbedarf mit Kandidaten-IDs und
 Hinweis auf `private-deposit`; keine automatische Umklassifikation oder Zuordnung.
-Ohne ausdrückliches `--allow-duplicate` wird die Buchung abgewiesen (im Import
-vollständiger Rollback). Mit Bestätigung bleibt sie eine eigenständige Einnahme
+Ohne Bestätigung wird die Buchung abgewiesen (im Import vollständiger Rollback).
+Mit `--allow-duplicate` bleibt sie eine eigenständige Einnahme
 und die Warnung sichtbar. Der Hinweis behauptet keine nachgewiesene Herkunft;
 gleiche Beträge können unabhängige Zahlungen sein. `--force` behält die bestehende
 Bestätigungssemantik. Update identitätsrelevanter Daten prüft analog ohne Eigen-ID.
+
+Der normale idempotente Wiederimport einer bereits vorhandenen
+betrieblichen Buchung wird übersprungen. Erst vor einer **weiteren** Erfassung
+oder identitätsrelevanten Änderung greift die Warnung. Der gemischte Import
+prüft auch die im selben Batch enthaltenen Privateinnahmen unabhängig von der
+Zeilenreihenfolge; eine Bestätigung befreit nur von diesem möglichen Duplikat.
 
 Diese begrenzte Heuristik ersetzt keine Importherkunft. Weiterleitungen außerhalb
 des Fensters oder mit Teilbeträgen sind nicht zuverlässig erkannt; Skill und
@@ -361,8 +499,22 @@ getrennt, Erlös-/EÜR-Abgleich zählt nur den ursprünglichen Einnahmedatensatz
 
 Neue Tabelle `internal_transfers`, betriebliches `private_transfers.account`
 und persistierte Einnahmenklassifikation erfordern Core-Migrationen.
-Erst nach Prüfung der Registry nummerieren und die vollständige neue Folge sowie
-verbindliche Feldnamen/Typen in beiden Specs und Reader-Fixtures festhalten.
+030 ergänzt die atomare Migration `012_account_movements`. Die vollständige Folge lautet
+
+`001_initial_schema`, `002_payment_invoice_dates`, `003_private_columns`,
+`004_ledger_accounts`, `005_vat_classifications`, `006_entertainment_fields`,
+`007_category_eur_key`, `008_soft_delete`, `009_invoice_number`,
+`010_income_account`, `011_booking_decisions`, `012_account_movements`.
+
+`private_transfers.account` ist nullable TEXT. `income.is_private_received` ist
+INTEGER NOT NULL, `income.private_classification` TEXT NOT NULL; gültige Paare
+sind ausschließlich `(0, 'none')` (Default) und `(1, 'auto')`. In
+`internal_transfers` sind ID und Gebühren-Fremdschlüssel INTEGER, UUID,
+Konten, Referenz und Notizen TEXT, Wertstellungen ISO-Datumswerte und
+`amount_eur` ein positiver, centgenauer EUR-Betrag. Der Reader unterstützt die
+vollständigen Präfixe bis 009, 010, 011 oder 012. Für 011 gelten die bisherigen
+Einnahmenregeln aus 010 und die Strukturprüfungen aus 023.
+
 DATEV schreibt niemals in die Core-Datenbank und migriert sie nicht.
 
 Altbestand erhält keine erfundenen Konten, Transfers oder Zahlungsdaten.
@@ -388,12 +540,15 @@ Paketpaars. Externe DATEV-Importprüfung separat vor produktiver Übergabe benen
 
 ### Transfers und Kontenabgleich
 
-
-Jede Zeile erhält bei Implementierung einen konkreten Testnamen/Nachweis.
+Die ausführbaren Core-Fälle stehen in `tests/test_account_movements.py`,
+die DATEV-Fälle in `tests/test_account_movements_contract.py` im Add-on.
+Details und verbleibende Release-Prüfungen stehen am Ende dieser Spec.
 
 | Fall | Erwartung | Nachweis |
 | --- | --- | --- |
-| Stripe 1000 / Gebühr -29 / Transfer 971 | Stripe 0, Giro +971; Erlös/Gebühr einmal | Service + CLI + DATEV |
+| Kunde zahlt 50 EUR, Stripe behält sofort 2 EUR ein, später 30 EUR Transfer | Kundenrechnung an +50, Gebührenrechnung an −2; zuerst 48 EUR, danach 18 EUR auf Stripe und 30 EUR auf Giro | CLI, Salden und Belegzuordnung |
+| Einzelauszahlung mit eigener Gebühr | Stripe 0, Giro +971; Erlös/Gebühr einmal | Service + CLI + DATEV |
+| Zwei Teilauszahlungen, gemeinsame Gebührenrechnung und Auszahlung aus zwei Monaten | Januar 270 EUR Rest, Februar Stripe 0 EUR, März Giro +464 EUR; Gebühren einmal im Belastungsmonat | CLI-Kontenabgleich + DATEV-Monatsexport |
 | Privatendpunkt, gleiche Konten, ungültiges Datum/Betrag | Verständlicher Fehler, keine Mutation/Audit | Service + CLI/Import |
 | Nur Quellseite / nur Zielseite | Genau eine Kontobewegung und DATEV-Zeile, Pending sichtbar | CLI + Reader/Export |
 | 31.12. → 02.01.; taggleicher bestätigter Transfer | Eigene Perioden je Seite; kein Ersatzdatum | Kontenabgleich + DATEV |
@@ -407,9 +562,6 @@ Jede Zeile erhält bei Implementierung einen konkreten Testnamen/Nachweis.
 | Dry-Run / Fehler im gemischten Import | DB und Audit unverändert | CLI/Artefakttest |
 
 ### Private Einnahmen und Privatübersicht
-
-
-Jede Zeile erhält bei Implementierung einen konkreten Testnamen/Nachweis.
 
 | Fall | Erwartung | Nachweis |
 | --- | --- | --- |
@@ -425,3 +577,30 @@ Jede Zeile erhält bei Implementierung einen konkreten Testnamen/Nachweis.
 | Teilbetrag/außerhalb Fenster | Keine Herkunftszusage; Grenze dokumentiert | CLI + Skill-Review |
 | Altbestand / neue Migration / unbekanntes Schema | Keine stille Klassifikation, keine Konten-/Datumsänderung | Migration + Reader |
 | Gebaute Core-/DATEV-Pakete und externe Übergabe | End-to-End-Vertrag getestet; externe Prüfung separat benannt | Installierte Wheels + manueller Nachweis |
+
+### Ausführbare Tests und Release-Abnahme
+
+Im Core-Repository prüft `python -m unittest tests.test_account_movements` die CLI
+gegen temporäre SQLite-Datenbanken. Die Fälle decken Provider-Auszahlung und
+Gebührenbindung, Kontensalden, Gegenbeobachtung über Silvester, Importkonflikte
+mit Rollback, CSV-Wiederimport in eine zweite Datenbank, Privatübersicht mit
+Erstattung und offener Rechnung, Weiterleitungswarnung, Reklassifikation,
+Audit/Undo und das Upgrade von einem eingefrorenen Schema 011 ab. Ein
+Einnahmen-CSV-Wiederimport prüft die negative Korrektur sowohl bei geänderter
+Config im Bestand als auch bei Erfassung in einer anderen Datenbank.
+
+Im DATEV-Repository prüft `python -m unittest tests.test_account_movements_contract`
+eine eigenständige Schema-012-Datenbank über die öffentliche CLI. Geprüft werden
+Soll/Haben und Datum im EXTF-Stapel für SKR03 und SKR04, Pending, Gebühren- und
+Kontierungskonflikte, Privateinnahme mit Korrektur und Weiterleitung sowie die
+Ablehnung eines unvollständigen Schemas und der Erhalt eines früheren ZIPs.
+Ein weiterer Fall importiert beide Seiten mit der Core-CLI mehrfach und prüft
+im DATEV-Export exakt zwei Buchungszeilen für einen Quellvorgang.
+
+Für die gemeinsame Abnahme nach Implementierung beide vollständigen Testsuiten
+ausführen. Die isolierten Fälle ersetzen weder den Durchlauf mit einer vom neuen
+Core erzeugten Datenbank und beiden installierten Paketen noch die Artefaktmatrix
+der DATEV-Spec. Zusätzlich die Jahresexporte in CSV und XLSX samt versioniertem
+Manifest, die Steuerfallvarianten und die dokumentierten Upgrade-Schritte prüfen.
+Versionspaar, Artefaktprüfsummen und Stand der externen Importprüfung gemäß
+Abschnitt C im Release-Nachweis festhalten.

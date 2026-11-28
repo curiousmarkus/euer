@@ -11,7 +11,7 @@ class CLIIncomeTestCase(BaseCLITestCase):
 
         rows = self.list_income_csv()
         self.assertEqual(len(rows), 2)
-        # ID, Wertstellung, Rechnung, Quelle, Kategorie, EUR, Konto, Beleg, Status, Fremdwährung, Bemerkung, Umsatzsteuer, Rechnungsnummer
+        self.assertEqual(rows[0][-2:], ["is_private_received", "private_classification"])
         (
             rec_id,
             payment_date,
@@ -26,7 +26,10 @@ class CLIIncomeTestCase(BaseCLITestCase):
             notes,
             vat_output,
             invoice_number,
+            is_private_received,
+            private_classification,
         ) = rows[1]
+        self.assertEqual((is_private_received, private_classification), ("0", "none"))
         self.assertEqual(payment_date, "2026-01-20")
         self.assertEqual(invoice_date, "")
         self.assertEqual(source, "TestClient")
@@ -224,16 +227,24 @@ account_number = "8400"
         q_rows = self.parse_csv(query.stdout)
         self.assertEqual(q_rows[1][0], "stripe")
 
-    def test_add_income_rejects_reserved_private_account(self):
+    def test_add_income_classifies_reserved_private_account(self):
         result = self.add_income(extra_args=["--account", "privat"])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Einnahmen auf Privatkonten", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.run_cli(
+            ["query", "SELECT account, is_private_received, private_classification FROM income"],
+            check=True,
+        )
+        self.assertEqual(self.parse_csv(row.stdout)[1:], [["privat", "1", "auto"]])
 
-    def test_add_income_rejects_configured_private_account(self):
+    def test_add_income_classifies_configured_private_account(self):
         self.write_config("[accounts]\nprivate = ['cc-private']\n")
         result = self.add_income(extra_args=["--account", "CC-Private"])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Einnahmen auf Privatkonten", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.run_cli(
+            ["query", "SELECT account, is_private_received, private_classification FROM income"],
+            check=True,
+        )
+        self.assertEqual(self.parse_csv(row.stdout)[1:], [["cc-private", "1", "auto"]])
 
     def test_update_income_account_and_clear(self):
         self.add_income(extra_args=["--account", "Bank"])
@@ -247,11 +258,15 @@ account_number = "8400"
         query = self.run_cli(["query", "SELECT account FROM income WHERE id = 1"], check=True)
         self.assertEqual(self.parse_csv(query.stdout)[1][0], "")
 
-    def test_update_income_rejects_private_account(self):
+    def test_update_income_classifies_reserved_private_account(self):
         self.add_income(extra_args=["--account", "Bank"])
         result = self.run_cli(["update", "income", "1", "--account", "privatentnahme"])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Einnahmen auf Privatkonten", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        row = self.run_cli(
+            ["query", "SELECT account, is_private_received, private_classification FROM income"],
+            check=True,
+        )
+        self.assertEqual(self.parse_csv(row.stdout)[1:], [["privatentnahme", "1", "auto"]])
 
     def test_list_income_filter_by_account(self):
         self.add_income(source="Kunde A", amount="100.00", extra_args=["--account", "n26"])

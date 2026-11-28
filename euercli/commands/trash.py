@@ -8,6 +8,7 @@ from ..config import get_audit_user, load_config
 from ..db import get_db_connection
 from ..services.expenses import delete_expense, list_expenses
 from ..services.income import delete_income, list_income
+from ..services.internal_transfers import delete_internal_transfer, list_internal_transfers
 from ..services.private_transfers import delete_private_transfer, get_private_transfer_list
 
 
@@ -19,10 +20,11 @@ def cmd_trash_list(args) -> None:
     expenses = list_expenses(conn, trash_only=True)
     income = list_income(conn, trash_only=True)
     transfers = get_private_transfer_list(conn, trash_only=True)
+    internal_transfers = list_internal_transfers(conn, trash_only=True)
 
     conn.close()
 
-    total = len(expenses) + len(income) + len(transfers)
+    total = len(expenses) + len(income) + len(transfers) + len(internal_transfers)
     if total == 0:
         print("Papierkorb ist leer.")
         return
@@ -55,6 +57,16 @@ def cmd_trash_list(args) -> None:
                 f"  #{t.id:<4} {t.date:<10} {typ:<8} {t.description:<14} {t.amount_eur:>9.2f} EUR (gelöscht: {del_time})"
             )
 
+    if internal_transfers:
+        print(f"\nInterne Transfers ({len(internal_transfers)}):")
+        for t in internal_transfers:
+            del_time = t.deleted_at or "-"
+            day = t.source_date or t.target_date or "-"
+            print(
+                f"  #{t.id:<4} {day:<10} {t.source_account} -> {t.target_account:<12} "
+                f"{t.amount_eur:>9.2f} EUR (gelöscht: {del_time})"
+            )
+
     print("\nHinweis: Wiederherstellen mit 'euer restore <ID> [--table ...]'")
     print("Hinweis: Endgültig leeren mit 'euer trash empty --force'")
 
@@ -69,8 +81,9 @@ def cmd_trash_empty(args) -> None:
     expenses = list_expenses(conn, trash_only=True)
     income = list_income(conn, trash_only=True)
     transfers = get_private_transfer_list(conn, trash_only=True)
+    internal_transfers = list_internal_transfers(conn, trash_only=True)
 
-    total = len(expenses) + len(income) + len(transfers)
+    total = len(expenses) + len(income) + len(transfers) + len(internal_transfers)
     if total == 0:
         conn.close()
         print("Papierkorb ist bereits leer.")
@@ -86,6 +99,11 @@ def cmd_trash_empty(args) -> None:
             print("Abgebrochen.")
             return
 
+    for t in internal_transfers:
+        if t.id is not None:
+            delete_internal_transfer(
+                conn, transfer_id=t.id, audit_user=audit_user, purge=True, auto_commit=False
+            )
     for e in expenses:
         if e.id is not None:
             delete_expense(
