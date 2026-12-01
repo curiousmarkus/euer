@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from decimal import Decimal
 
 from ..db import row_to_dict
 from ..utils import compute_hash
 from .categories import get_category_by_name, resolve_ledger_account
 from .commute import (
     COMMUTE_ANNUAL_CAP_OTHER_EUR,
+    COMMUTE_ANNUAL_DAYS_MAX,
+    COMMUTE_ANNUAL_DAYS_WARN,
     get_commute_other_year_total,
+    get_commute_year_days,
     resolve_commute_fields,
 )
 from .decisions import booking_write, record_booking, validate_decision
@@ -53,7 +57,7 @@ from .vat import (
     validate_vat_code,
     validate_vat_rate,
 )
-from .vehicle_use import resolve_vehicle_use_fields
+from .vehicle_use import collect_vehicle_use_warnings, resolve_vehicle_use_fields
 
 VALID_RC_TYPES = {"none", "eu", "third_country", "unclassified"}
 CREATABLE_RC_TYPES = {"none", "eu", "third_country"}
@@ -390,20 +394,44 @@ def _validate_non_cash_allowance_constraints(
         )
 
 
-def _check_commute_other_cap_warning(
+def _check_commute_year_constraints(
     conn: sqlite3.Connection,
     *,
     payment_date: str,
     amount_eur: float,
     commute_mode: str | None,
+    commute_days: int | None,
     warnings_out: list[str] | None,
     exclude_id: int | None = None,
 ) -> None:
-    if warnings_out is None or commute_mode != "other" or len(payment_date) < 4:
+    if len(payment_date) < 4 or not payment_date[:4].isdigit():
         return
-    from decimal import Decimal
-
     year = int(payment_date[:4])
+
+    if commute_days is not None:
+        existing_days = get_commute_year_days(conn, year=year, exclude_id=exclude_id)
+        total_days = existing_days + commute_days
+        if total_days > COMMUTE_ANNUAL_DAYS_MAX:
+            raise ValidationError(
+                f"Summe der Arbeitstage für Entfernungspauschale in {year} ({total_days} Tage) "
+                f"überschreitet das Jahresmaximum von {COMMUTE_ANNUAL_DAYS_MAX} Tagen.",
+                code="commute_year_days_exceeded",
+                details={
+                    "year": year,
+                    "existing_days": existing_days,
+                    "added_days": commute_days,
+                    "total_days": total_days,
+                },
+            )
+        if total_days > COMMUTE_ANNUAL_DAYS_WARN and warnings_out is not None:
+            warnings_out.append(
+                f"Hinweis: Summe der Arbeitstage für Entfernungspauschale in {year} beträgt "
+                f"{total_days} Tage (über dem Richtwert von {COMMUTE_ANNUAL_DAYS_WARN} Arbeitstagen)."
+            )
+
+    if warnings_out is None or commute_mode != "other":
+        return
+
     existing = get_commute_other_year_total(conn, year=year, exclude_id=exclude_id)
     new_total = existing + abs(Decimal(str(amount_eur)))
     if new_total > COMMUTE_ANNUAL_CAP_OTHER_EUR:
@@ -413,6 +441,19 @@ def _check_commute_other_cap_warning(
             f"{COMMUTE_ANNUAL_CAP_OTHER_EUR:.2f} EUR (§ 9 Abs. 1 Nr. 4 EStG); "
             "`euer summary` kappt den Abzug automatisch."
         )
+
+
+MAX_AUTO_VENDOR_LEN = 120
+
+
+def _build_default_vendor(prefix: str, route: str | None, fallback: str) -> str:
+    """Bildet einen sinnvoll gekürzten Standard-Lieferantennamen aus Präfix und Strecke."""
+    if not route:
+        return fallback
+    full = f"{prefix}: {route}"
+    if len(full) <= MAX_AUTO_VENDOR_LEN:
+        return full
+    return f"{full[: MAX_AUTO_VENDOR_LEN - 1].rstrip()}…"
 
 
 @booking_write
@@ -545,14 +586,7 @@ def create_expense(
     resolved_commute_route: str | None = None
 
     if is_vehicle_use:
-        (
-            resolved_amount_eur,
-            resolved_trip_distance_km,
-            resolved_trip_rate_per_km,
-            resolved_trip_vehicle_type,
-            resolved_trip_route,
-            resolved_trip_purpose,
-        ) = resolve_vehicle_use_fields(
+        resolved_trip = resolve_vehicle_use_fields(
             amount_eur=amount_eur,
             distance_km=trip_distance_km,
             rate_per_km=trip_rate_per_km,
@@ -560,18 +594,17 @@ def create_expense(
             route=trip_route,
             purpose=trip_purpose,
         )
-        resolved_vendor = (vendor or "").strip() or (
-            f"Fahrt: {resolved_trip_route}" if resolved_trip_route else USAGE_CONTRIBUTION_CATEGORY
+        resolved_amount_eur = resolved_trip.amount_eur
+        resolved_trip_distance_km = resolved_trip.distance_km
+        resolved_trip_rate_per_km = resolved_trip.rate_per_km
+        resolved_trip_vehicle_type = resolved_trip.vehicle_type
+        resolved_trip_route = resolved_trip.route
+        resolved_trip_purpose = resolved_trip.purpose
+        resolved_vendor = (vendor or "").strip() or _build_default_vendor(
+            "Fahrt", resolved_trip_route, USAGE_CONTRIBUTION_CATEGORY
         )
     elif is_commute:
-        (
-            resolved_amount_eur,
-            resolved_commute_distance_km,
-            resolved_commute_days,
-            resolved_commute_rate_per_km,
-            resolved_commute_mode,
-            resolved_commute_route,
-        ) = resolve_commute_fields(
+        resolved_commute = resolve_commute_fields(
             payment_date=resolved_payment_date,
             amount_eur=amount_eur,
             distance_km=commute_distance_km,
@@ -580,10 +613,14 @@ def create_expense(
             route=commute_route,
             rate_per_km=commute_rate_per_km,
         )
-        resolved_vendor = (vendor or "").strip() or (
-            f"Entfernungspauschale: {resolved_commute_route}"
-            if resolved_commute_route
-            else COMMUTE_ALLOWANCE_CATEGORY
+        resolved_amount_eur = resolved_commute.amount_eur
+        resolved_commute_distance_km = resolved_commute.distance_km
+        resolved_commute_days = resolved_commute.days
+        resolved_commute_rate_per_km = resolved_commute.rate_per_km
+        resolved_commute_mode = resolved_commute.mode
+        resolved_commute_route = resolved_commute.route
+        resolved_vendor = (vendor or "").strip() or _build_default_vendor(
+            "Entfernungspauschale", resolved_commute_route, COMMUTE_ALLOWANCE_CATEGORY
         )
     else:
         if amount_eur is None:
@@ -787,12 +824,23 @@ def create_expense(
             suffix_idx += 1
             tx_hash = f"{base_hash}#{suffix_idx}"
 
+    if is_vehicle_use:
+        collect_vehicle_use_warnings(
+            distance_km=resolved_trip_distance_km,
+            rate_per_km=resolved_trip_rate_per_km,
+            vehicle_type=resolved_trip_vehicle_type,
+            route=resolved_trip_route,
+            purpose=resolved_trip_purpose,
+            warnings_out=warnings_out,
+        )
+
     if is_commute and resolved_payment_date:
-        _check_commute_other_cap_warning(
+        _check_commute_year_constraints(
             conn,
             payment_date=resolved_payment_date,
             amount_eur=resolved_amount_eur,
             commute_mode=resolved_commute_mode,
+            commute_days=resolved_commute_days,
             warnings_out=warnings_out,
         )
 
@@ -1392,14 +1440,7 @@ def update_expense(
             val is not None for val in (trip_distance_km, trip_rate_per_km, trip_vehicle_type)
         )
         trip_amount_input = None if (amount_eur is None and trip_calc_changed) else new_amount
-        (
-            new_amount,
-            new_trip_distance_km,
-            new_trip_rate_per_km,
-            new_trip_vehicle_type,
-            new_trip_route,
-            new_trip_purpose,
-        ) = resolve_vehicle_use_fields(
+        resolved_trip = resolve_vehicle_use_fields(
             amount_eur=trip_amount_input,
             distance_km=merged_km,
             rate_per_km=merged_rate,
@@ -1407,6 +1448,12 @@ def update_expense(
             route=merged_route,
             purpose=merged_purpose,
         )
+        new_amount = resolved_trip.amount_eur
+        new_trip_distance_km = resolved_trip.distance_km
+        new_trip_rate_per_km = resolved_trip.rate_per_km
+        new_trip_vehicle_type = resolved_trip.vehicle_type
+        new_trip_route = resolved_trip.route
+        new_trip_purpose = resolved_trip.purpose
     elif is_commute:
         merged_ckm = (
             commute_distance_km
@@ -1427,14 +1474,7 @@ def update_expense(
             for val in (commute_distance_km, commute_days, commute_mode, payment_date, date)
         )
         commute_amount_input = None if (amount_eur is None and commute_calc_changed) else new_amount
-        (
-            new_amount,
-            new_commute_distance_km,
-            new_commute_days,
-            new_commute_rate_per_km,
-            new_commute_mode,
-            new_commute_route,
-        ) = resolve_commute_fields(
+        resolved_commute = resolve_commute_fields(
             payment_date=new_payment_date,
             amount_eur=commute_amount_input,
             distance_km=merged_ckm,
@@ -1443,11 +1483,21 @@ def update_expense(
             route=merged_croute,
             rate_per_km=commute_rate_per_km,
         )
+        new_amount = resolved_commute.amount_eur
+        new_commute_distance_km = resolved_commute.distance_km
+        new_commute_days = resolved_commute.days
+        new_commute_rate_per_km = resolved_commute.rate_per_km
+        new_commute_mode = resolved_commute.mode
+        new_commute_route = resolved_commute.route
         if private_paid is None:
+            preserve_manual = row["private_classification"] == "manual" and bool(
+                row["is_private_paid"]
+            )
             new_is_private_paid, new_private_classification = classify_expense_private_paid(
                 account=new_account,
                 category_name=resolved_category_name,
                 private_accounts=private_accounts or [],
+                manual_override=preserve_manual,
                 category_eur_key=resolved_category_key,
                 commute_mode=new_commute_mode,
             )
@@ -1476,12 +1526,23 @@ def update_expense(
         new_vat_rate = None
         new_vat_code = None
 
+    if is_vehicle_use:
+        collect_vehicle_use_warnings(
+            distance_km=new_trip_distance_km,
+            rate_per_km=new_trip_rate_per_km,
+            vehicle_type=new_trip_vehicle_type,
+            route=new_trip_route,
+            purpose=new_trip_purpose,
+            warnings_out=warnings_out,
+        )
+
     if is_commute and new_payment_date:
-        _check_commute_other_cap_warning(
+        _check_commute_year_constraints(
             conn,
             payment_date=new_payment_date,
             amount_eur=new_amount,
             commute_mode=new_commute_mode,
+            commute_days=new_commute_days,
             warnings_out=warnings_out,
             exclude_id=record_id,
         )

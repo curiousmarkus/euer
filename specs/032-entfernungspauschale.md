@@ -73,14 +73,12 @@ Privateinlagen zu.
      Entfernungspauschale sind sämtliche Wegeaufwendungen abgegolten;
      tatsächliche ÖPNV-Kosten sind nur insoweit ansetzbar, wie sie die
      Jahresentfernungspauschale übersteigen (keine Doppelabsetzung).
-2. **Anlage EÜR 2026:**
+2. **Anlage EÜR 2026 (endgeprüft):**
    - Amtliche Position: *„Mindestens abziehbare Fahrtkosten für Wege zwischen
      Wohnung und erster Betriebsstätte (Entfernungspauschale);
      Familienheimfahrten“* im
      [BMF-Vordruck Anlage EÜR 2026](https://www.bundesfinanzministerium.de/Content/DE/Downloads/BMF_Schreiben/Steuerarten/Einkommensteuer/2026-09-01-anlage-EUER-2026.pdf?__blob=publicationFile&v=4)
-     (vor Umsetzung gegen die amtliche BMF-PDF 2026 auf exakte Zeilennummer
-     und Kennzahl – voraussichtlich Zeile **74** – endprüfen; analoges
-     Prüfverfahren wie Spec 018).
+     – **Zeile 74** (in `euercli/services/eur.py` als `bmf_verified` geführt).
 3. **Umsatzsteuer (§ 15 UStG):**
    - Aus der gesetzlichen Entfernungspauschale besteht nach
      [§ 15 UStG](https://www.gesetze-im-internet.de/ustg_1980/__15.html)
@@ -158,7 +156,9 @@ Bestandsdaten `NULL`):
 - Validierung:
   - `commute_distance_km`: positive Ganzzahl (`int > 0`; Fließkommawerte
     werden abgewiesen mit Hinweis, auf volle km abzurunden).
-  - `commute_days`: positive Ganzzahl (`1 <= commute_days <= 366`).
+  - `commute_days`: positive Ganzzahl (`1 <= commute_days <= 366` je Buchung
+    sowie Jahressumme je Kalenderjahr `<= 366` mit Fehler
+    `commute_year_days_exceeded`; bei Jahressumme `> 250` Warnhinweis).
   - `commute_mode`: `'private_car'` oder `'other'`.
 - Berechnung (`Decimal`, `ROUND_HALF_UP`):
   `amount = -(Decimal(commute_distance_km) * rate * Decimal(commute_days)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)`
@@ -284,9 +284,15 @@ Im Schwester-Repository `euer-datev` werden abgestimmt umgesetzt:
    - Bei `commute_mode == "private_car"` ist das Gegenkonto über
      `is_private_paid` die Privateinlage (`1890` SKR03 / `2180` SKR04).
    - Bei `commute_mode == "other"` (kein `is_private_paid`, kein Bankkonto)
-     kein falsches Fallback auf `1200 Bank` und kein `MISSING_PAYMENT_ACCOUNT`;
-     entweder explizites konfiguriertes Verrechnungskonto oder Hinweis zur
-     direkten Übernahme in die EÜR-Entfernungspauschalen-Zeile.
+     kein falsches Fallback auf `1200 Bank` oder `1890`/`2180` Privateinlage und
+     kein `MISSING_PAYMENT_ACCOUNT`:
+     - Ist `[datev.accounts].commute_other` explizit konfiguriert, wird gegen
+       dieses Verrechnungskonto exportiert (inkl. Warnung
+       `COMMUTE_OTHER_CAP_EXCEEDED` bei Überschreitung von `4.500,00 EUR/Jahr`).
+     - Ist `[datev.accounts].commute_other` nicht konfiguriert, wird der
+       Vorgang aus dem EXTF-Stapel ausgeschlossen (`commute_other_direct_eur`)
+       und mit `INFO` (`COMMUTE_OTHER_DIRECT_EUR`, inkl. Deckel-Hinweis
+       > 4.500 EUR) zur direkten Übernahme in Anlage EÜR Zeile 74 ausgewiesen.
    - `bu_schluessel = BU_EMPTY`, kein `MISSING_RECEIPT`-Warning bei
      vollständigen `commute_*`-Angaben.
 

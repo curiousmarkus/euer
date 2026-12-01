@@ -8,7 +8,7 @@ steuerliche Einordnung nicht selbst.
 
 ## Geltung und Quellen der wichtigsten Wenn-Dann-Regeln
 
-Die CLI-Regeln dieser Referenz beschreiben Skill 1.5.0. Bei älteren Buchungen
+Die CLI-Regeln dieser Referenz beschreiben Skill 1.6.0. Bei älteren Buchungen
 gelten Beleg, Zahlungsjahr und damaliger Steuerstatus; eine spätere Änderung der
 globalen Config ersetzt deren ursprüngliche Behandlung nicht.
 
@@ -418,10 +418,13 @@ Privatfahrzeug werden als **Einzelbuchungen** in der Kategorie
 - **Sätze und Berechnung:** `--vehicle-type car` nutzt `0,30 EUR/km`, `motorcycle`
   `0,20 EUR/km`, `custom` einen expliziten `--trip-rate`-Satz (`amount_eur = -(km × Satz)`).
   Ohne `--amount` berechnet `euer` den Betrag automatisch; ein explizites
-  `--amount` wird gegen `km × Satz` geprüft (Rundungstoleranz max. `0,02 EUR`).
+  `--amount` wird centgenau gegen `km × Satz` geprüft (keine Rundungstoleranz).
+  Bei `--vehicle-type custom` weist die CLI auf die Nachweispflicht der
+  tatsächlichen Fahrzeuggesamtkosten (Fahrtenbuch/Belegsammlung) hin.
 - **Strukturierter Eigenbeleg:** Für jede Buchung sind `--km`, `--route` und `--purpose`
   anzugeben; damit entfällt die Pflicht zu einer externen Belegdatei. Fehlen
-  Eigenbelegfelder bei manueller Anlage, markiert `euer incomplete list` die Buchung.
+  Eigenbelegfelder bei manueller Anlage, warnt die CLI direkt und
+  `euer incomplete list` markiert die Buchung.
 - **Steuer- und Kontenregeln:** Kein Vorsteuerabzug (`vat_input = 0`, keine
   UStVA-Vorsteuer), kein Reverse Charge, zwingend `is_private_paid = 1`
   (`Nutzungseinlage`). Ein betriebliches Bank-/Kassenkonto (`--account giro` o. Ä.)
@@ -438,7 +441,8 @@ jährlich) in der Kategorie `Entfernungspauschale (Wohnung–Betriebsstätte)` e
 (EÜR-Zeile 74; `0,38 EUR/km` ab dem ersten vollen Kilometer).
 
 - **Eingabe:** `--km <int>` (einfache Entfernung in vollen Kilometern),
-  `--days <int>` (Arbeitstage im Zeitraum), `--mode private-car|other`,
+  `--days <int>` (Arbeitstage im Zeitraum; Jahressumme > 250 Tage erzeugt eine
+  Warnung, > 366 Tage wird abgewiesen), `--mode private-car|other`,
   `--route "<Notiz>"` und `--date <YYYY-MM-DD>`. Aktuell ist ausschließlich das
   Zahlungsjahr `2026` freigeschaltet; andere Jahre werden abgewiesen.
 - **`private-car` vs. `other`:**

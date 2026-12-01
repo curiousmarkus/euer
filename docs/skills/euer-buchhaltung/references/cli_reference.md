@@ -46,7 +46,7 @@ Ersteinrichtung (interaktiv oder --set KEY VALUE)
 |---|---|
 | `--set` | Setzt einen Config-Wert direkt (z.B. tax.mode small_business) |
 
-**Beispiel:** `euer setup --set skill.version "1.5.0"`
+**Beispiel:** `euer setup --set skill.version "1.6.0"`
 
 ### euer import
 

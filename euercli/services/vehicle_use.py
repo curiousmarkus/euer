@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 
 from .errors import ValidationError
+from .utils import clean_optional_text, parse_finite_decimal
 
 CENT = Decimal("0.01")
 VALID_VEHICLE_TYPES = {"car", "motorcycle", "custom"}
@@ -14,33 +16,14 @@ VEHICLE_TYPE_RATES: dict[str, Decimal] = {
 }
 
 
-def _to_decimal(value: float | int | Decimal | None, name: str, code: str) -> Decimal | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise ValidationError(
-            f"{name} muss eine gültige Zahl sein.",
-            code=code,
-            details={name: value},
-        )
-    try:
-        number = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        number = Decimal("NaN")
-    if not number.is_finite():
-        raise ValidationError(
-            f"{name} muss eine gültige Zahl sein.",
-            code=code,
-            details={name: value},
-        )
-    return number
-
-
-def _clean_text(value: str | None) -> str | None:
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
+@dataclass(frozen=True)
+class ResolvedVehicleUseFields:
+    amount_eur: float
+    distance_km: float | None
+    rate_per_km: float | None
+    vehicle_type: str | None
+    route: str | None
+    purpose: str | None
 
 
 def has_complete_vehicle_use_record(
@@ -56,9 +39,39 @@ def has_complete_vehicle_use_record(
         and distance_km > 0
         and rate_per_km is not None
         and rate_per_km > 0
-        and _clean_text(route)
-        and _clean_text(purpose)
+        and clean_optional_text(route)
+        and clean_optional_text(purpose)
     )
+
+
+def collect_vehicle_use_warnings(
+    *,
+    distance_km: float | None,
+    rate_per_km: float | None,
+    vehicle_type: str | None,
+    route: str | None,
+    purpose: str | None,
+    warnings_out: list[str] | None,
+) -> None:
+    """Ergänzt fachliche Hinweise zu individuellen Kilometersätzen und fehlenden Eigenbelegen."""
+    if warnings_out is None:
+        return
+    if vehicle_type == "custom":
+        warnings_out.append(
+            "Hinweis: Ein individueller Kilometersatz (--vehicle-type custom) erfordert "
+            "einen gesonderten Nachweis der tatsächlichen Fahrzeuggesamtkosten je km "
+            "(Fahrtenbuch/Belegsammlung) und darf nicht für die Entfernungspauschale verwendet werden."
+        )
+    if not has_complete_vehicle_use_record(
+        distance_km=distance_km,
+        rate_per_km=rate_per_km,
+        route=route,
+        purpose=purpose,
+    ):
+        warnings_out.append(
+            "Hinweis: Für 'Fahrtkosten (Nutzungseinlage)' fehlen vollständige Eigenbeleg-Angaben "
+            "(--km, --route, --purpose); die Buchung erscheint in `euer incomplete list`."
+        )
 
 
 def resolve_vehicle_use_fields(
@@ -69,10 +82,10 @@ def resolve_vehicle_use_fields(
     vehicle_type: str | None,
     route: str | None,
     purpose: str | None,
-) -> tuple[float, float | None, float | None, str | None, str | None, str | None]:
+) -> ResolvedVehicleUseFields:
     """Validiert Fahrtdaten für Nutzungseinlagen und berechnet/prüft den Betrag."""
-    resolved_route = _clean_text(route)
-    resolved_purpose = _clean_text(purpose)
+    resolved_route = clean_optional_text(route)
+    resolved_purpose = clean_optional_text(purpose)
 
     if vehicle_type is not None and vehicle_type not in VALID_VEHICLE_TYPES:
         raise ValidationError(
@@ -81,7 +94,12 @@ def resolve_vehicle_use_fields(
             details={"trip_vehicle_type": vehicle_type},
         )
 
-    km_dec = _to_decimal(distance_km, "trip_distance_km", "invalid_vehicle_distance")
+    km_dec = parse_finite_decimal(
+        distance_km,
+        label="Gefahrene Kilometer",
+        code="invalid_vehicle_distance",
+        detail_key="trip_distance_km",
+    )
     if km_dec is not None and km_dec <= 0:
         raise ValidationError(
             "Gefahrene Kilometer müssen positiv sein.",
@@ -89,7 +107,12 @@ def resolve_vehicle_use_fields(
             details={"trip_distance_km": distance_km},
         )
 
-    rate_dec = _to_decimal(rate_per_km, "trip_rate_per_km", "invalid_vehicle_rate")
+    rate_dec = parse_finite_decimal(
+        rate_per_km,
+        label="Kilometersatz",
+        code="invalid_vehicle_rate",
+        detail_key="trip_rate_per_km",
+    )
     if rate_dec is not None and rate_dec <= 0:
         raise ValidationError(
             "Kilometersatz muss positiv sein.",
@@ -131,7 +154,12 @@ def resolve_vehicle_use_fields(
                 )
             resolved_rate = rate_dec
 
-    amount_dec = _to_decimal(amount_eur, "amount_eur", "invalid_vehicle_use_amount")
+    amount_dec = parse_finite_decimal(
+        amount_eur,
+        label="Betrag",
+        code="invalid_vehicle_use_amount",
+        detail_key="amount_eur",
+    )
     if amount_dec is not None:
         if amount_dec.quantize(CENT, rounding=ROUND_HALF_UP) != amount_dec:
             raise ValidationError(
@@ -168,11 +196,11 @@ def resolve_vehicle_use_fields(
             )
         final_amount = float(amount_dec)
 
-    return (
-        final_amount,
-        float(km_dec) if km_dec is not None else None,
-        float(resolved_rate) if resolved_rate is not None else None,
-        resolved_type,
-        resolved_route,
-        resolved_purpose,
+    return ResolvedVehicleUseFields(
+        amount_eur=final_amount,
+        distance_km=float(km_dec) if km_dec is not None else None,
+        rate_per_km=float(resolved_rate) if resolved_rate is not None else None,
+        vehicle_type=resolved_type,
+        route=resolved_route,
+        purpose=resolved_purpose,
     )

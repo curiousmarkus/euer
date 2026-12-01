@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 from .errors import ValidationError
+from .utils import clean_optional_text, parse_finite_decimal
 
 CENT = Decimal("0.01")
 COMMUTE_ANNUAL_CAP_OTHER_EUR = Decimal("4500.00")
+COMMUTE_ANNUAL_DAYS_WARN = 250
+COMMUTE_ANNUAL_DAYS_MAX = 366
 VALID_COMMUTE_MODES = {"private_car", "other"}
 
 # Versionierte Satz-Tabelle je Veranlagungsjahr (ab 2026: einheitlich 0,38 EUR/km ab 1. km).
@@ -26,6 +29,16 @@ class CommuteYearSummary:
     other_non_deductible_total: Decimal
     deductible_total: Decimal
     other_capped: bool
+
+
+@dataclass(frozen=True)
+class ResolvedCommuteFields:
+    amount_eur: float
+    distance_km: int
+    days: int
+    rate_per_km: float
+    mode: str
+    route: str | None
 
 
 def normalize_commute_mode(value: str | None) -> str | None:
@@ -61,13 +74,6 @@ def _parse_positive_int(value: int | float | None, name: str, code: str) -> int 
     return value
 
 
-def _clean_text(value: str | None) -> str | None:
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
-
-
 def has_complete_commute_record(
     *,
     payment_date: str | None,
@@ -87,7 +93,7 @@ def has_complete_commute_record(
         and rate_per_km is not None
         and rate_per_km > 0
         and mode in VALID_COMMUTE_MODES
-        and _clean_text(route)
+        and clean_optional_text(route)
     )
 
 
@@ -100,7 +106,7 @@ def resolve_commute_fields(
     mode: str | None,
     route: str | None,
     rate_per_km: float | None = None,
-) -> tuple[float, int, int, float, str, str | None]:
+) -> ResolvedCommuteFields:
     """Validiert Eingaben für die Entfernungspauschale und berechnet den Periodenbetrag."""
     if not payment_date or len(payment_date) < 4 or not payment_date[:4].isdigit():
         raise ValidationError(
@@ -119,11 +125,13 @@ def resolve_commute_fields(
     expected_rate = COMMUTE_RATES_BY_YEAR[year]
 
     if rate_per_km is not None:
-        try:
-            provided_rate = Decimal(str(rate_per_km))
-        except (InvalidOperation, ValueError):
-            provided_rate = Decimal("NaN")
-        if not provided_rate.is_finite() or provided_rate != expected_rate:
+        provided_rate = parse_finite_decimal(
+            rate_per_km,
+            label="Kilometersatz",
+            code="commute_rate_mismatch",
+            detail_key="commute_rate_per_km",
+        )
+        if provided_rate is None or provided_rate != expected_rate:
             raise ValidationError(
                 f"Entfernungspauschale für {year} beträgt fest {float(expected_rate):.2f} EUR/km.",
                 code="commute_rate_mismatch",
@@ -155,28 +163,31 @@ def resolve_commute_fields(
             details={"commute_mode": mode},
         )
 
-    resolved_route = _clean_text(route)
+    resolved_route = clean_optional_text(route)
 
     expected_amount = -(Decimal(resolved_km) * expected_rate * Decimal(resolved_days)).quantize(
         CENT, rounding=ROUND_HALF_UP
     )
-    if amount_eur is not None:
-        if isinstance(amount_eur, bool):
+    provided_amount = parse_finite_decimal(
+        amount_eur,
+        label="Betrag",
+        code="invalid_commute_amount",
+        detail_key="amount_eur",
+    )
+    if provided_amount is not None:
+        if provided_amount.quantize(CENT, rounding=ROUND_HALF_UP) != provided_amount:
             raise ValidationError(
-                "amount_eur muss eine gültige Zahl sein.",
-                code="invalid_commute_amount",
+                "Betrag darf höchstens zwei Nachkommastellen haben.",
+                code="invalid_commute_cents",
+                details={"amount_eur": amount_eur},
             )
-        try:
-            provided_amount = Decimal(str(amount_eur))
-        except (InvalidOperation, ValueError):
-            provided_amount = Decimal("NaN")
-        if not provided_amount.is_finite() or provided_amount >= 0:
+        if provided_amount >= 0:
             raise ValidationError(
                 "Entfernungspauschale benötigt einen negativen Betrag.",
                 code="invalid_commute_sign",
                 details={"amount_eur": amount_eur},
             )
-        if provided_amount.quantize(CENT, rounding=ROUND_HALF_UP) != expected_amount:
+        if provided_amount != expected_amount:
             raise ValidationError(
                 f"Betrag ({float(provided_amount):.2f} EUR) weicht von {resolved_km} km × "
                 f"{resolved_days} Tagen × {float(expected_rate):.2f} EUR/km "
@@ -188,13 +199,13 @@ def resolve_commute_fields(
                 },
             )
 
-    return (
-        float(expected_amount),
-        resolved_km,
-        resolved_days,
-        float(expected_rate),
-        resolved_mode,
-        resolved_route,
+    return ResolvedCommuteFields(
+        amount_eur=float(expected_amount),
+        distance_km=resolved_km,
+        days=resolved_days,
+        rate_per_km=float(expected_rate),
+        mode=resolved_mode,
+        route=resolved_route,
     )
 
 
@@ -221,6 +232,31 @@ def get_commute_other_year_total(
         params.append(exclude_id)
     row = conn.execute(query, params).fetchone()
     return Decimal(str(row["total"] or 0)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def get_commute_year_days(
+    conn: sqlite3.Connection,
+    *,
+    year: int,
+    exclude_id: int | None = None,
+) -> int:
+    """Summiert die im Kalenderjahr gebuchten Arbeitstage aller Entfernungspauschalen."""
+    query = """
+        SELECT COALESCE(SUM(e.commute_days), 0) AS total_days
+        FROM expenses e
+        JOIN categories c ON e.category_id = c.id
+        WHERE c.eur_key = 'commute_allowance'
+          AND e.commute_days IS NOT NULL
+          AND e.payment_date IS NOT NULL
+          AND e.deleted_at IS NULL
+          AND strftime('%Y', e.payment_date) = ?
+    """
+    params: list[object] = [str(year)]
+    if exclude_id is not None:
+        query += " AND e.id != ?"
+        params.append(exclude_id)
+    row = conn.execute(query, params).fetchone()
+    return int(row["total_days"] or 0)
 
 
 def summarize_commute_year(conn: sqlite3.Connection, *, year: int) -> CommuteYearSummary:

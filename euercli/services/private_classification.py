@@ -30,11 +30,6 @@ def classify_expense_private_paid(
     ):
         if commute_mode == "private_car":
             return (True, "category_rule")
-        if account:
-            normalized = account.strip().lower()
-            for item in private_accounts:
-                if normalized == item.strip().lower():
-                    return (True, "account_rule")
         return (False, "none")
 
     if account:

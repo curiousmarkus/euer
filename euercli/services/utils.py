@@ -12,6 +12,43 @@ def get_optional(row: sqlite3.Row, key: str):
     return row[key] if key in row.keys() else None
 
 
+def clean_optional_text(value: str | None) -> str | None:
+    """Trimmt optionalen Freitext und wandelt leere Zeichenketten in None um."""
+    if value is None:
+        return None
+    stripped = str(value).strip()
+    return stripped or None
+
+
+def parse_finite_decimal(
+    value: float | int | Decimal | None,
+    *,
+    label: str,
+    code: str,
+    detail_key: str,
+) -> Decimal | None:
+    """Konvertiert optionale Zahlenwerte strikt in ein endliches Decimal (ohne bool)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValidationError(
+            f"{label} muss eine gültige Zahl sein.",
+            code=code,
+            details={detail_key: value},
+        )
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        number = Decimal("NaN")
+    if not number.is_finite():
+        raise ValidationError(
+            f"{label} muss eine gültige Zahl sein.",
+            code=code,
+            details={detail_key: value},
+        )
+    return number
+
+
 def resolve_dates(
     *,
     payment_date: str | None,

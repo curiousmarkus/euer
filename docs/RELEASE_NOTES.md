@@ -57,9 +57,24 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
   ab dem ersten vollen Kilometer) lassen sich über `euer add commute` und
   `euer update commute` erfassen (`--km`, `--days`, `--mode private-car|other`, `--route`).
   Die Kategorie `Entfernungspauschale (Wohnung–Betriebsstätte)` fließt in EÜR-Zeile 74
-  ein; bei `--mode other` überwacht `summary` den Jahresdeckel von 4.500,00 EUR, während
-  `private-car` ungedeckelt und als Kfz-Nutzungseinlage (`is_private_paid = 1`) zählt.
+  ein; bei `--mode other` überwacht `summary` den Jahresdeckel von 4.500,00 EUR (inkl.
+  Ausweis von Rohbetrag vor Deckelung, gekapptem Ansatz und nicht abziehbarem Überhang),
+  während `private-car` ungedeckelt und als Kfz-Nutzungseinlage (`is_private_paid = 1`) zählt.
+  `> 250` Jahrestage lösen eine Warnung aus, `> 366` Tage werden abgewiesen.
   `euer init` legt die neuen Felder und die Kategorie automatisch an (Migrationen `013` und `014`).
+
+**Upgrade.** Vor Migration `013`/`014` eine Sicherung anlegen, `euer init --dry-run` prüfen
+und mit `euer init` migrieren. Bestehende `Fahrtkosten (Nutzungseinlage)`-Buchungen bleiben
+unverändert erhalten. Bei DATEV-Nutzung für `Entfernungspauschale` ein passendes Sachkonto in
+`[datev.ledger_accounts]` sowie optional für `--mode other` ein Verrechnungskonto in
+`[datev.accounts].commute_other` hinterlegen (ohne Verrechnungskonto wird `--mode other`
+mit Hinweis für Anlage EÜR Zeile 74 aus dem EXTF-Stapel ausgeschlossen).
+
+**Agenten-Dateien.** Das vollständige Skill-Bundle 1.6.0 aus dem von `euer doctor`
+genannten Pfad installieren, neu laden und mit `euer setup --set skill.version "1.6.0"`
+bestätigen. In lokalen Onboarding-Prompts die Versionsbestätigung aktualisieren.
+Im persönlichen Mandanten-Dossier festhalten, dass Fahrten Wohnung – erste Betriebsstätte
+über `euer add commute` (nicht über `add expense --vehicle-type custom`) gebucht werden.
 
 ## 0.17.0
 

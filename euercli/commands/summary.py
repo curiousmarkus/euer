@@ -192,6 +192,8 @@ def cmd_summary(args):
             print(f"  {label:<56} {amount:>12.2f} EUR")
             expense_total += amount
             if commute_summary.other_capped:
+                raw_total = commute_summary.private_car_total + commute_summary.other_raw_total
+                print(f"  {label + ' – erfasst vor Deckelung':<56} {-raw_total:>12.2f} EUR")
                 print(
                     f"  {label + ' – nicht abziehbar (> 4.500 EUR Deckel)':<56} "
                     f"{commute_summary.other_non_deductible_total:>12.2f} EUR"

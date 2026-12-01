@@ -66,6 +66,36 @@ def format_category_label(
     return category_name
 
 
+def _expense_booking_status(r) -> str:
+    """Ermittelt den Status einer Ausgabe inkl. strukturiertem Eigenbeleg."""
+    status = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
+    if (
+        not r.receipt_name
+        and is_vehicle_use_category(r.category_eur_key)
+        and has_complete_vehicle_use_record(
+            distance_km=r.trip_distance_km,
+            rate_per_km=r.trip_rate_per_km,
+            route=r.trip_route,
+            purpose=r.trip_purpose,
+        )
+    ):
+        return "Eigenbeleg (Fahrtdaten)"
+    if (
+        not r.receipt_name
+        and is_commute_category(r.category_eur_key)
+        and has_complete_commute_record(
+            payment_date=r.payment_date,
+            distance_km=r.commute_distance_km,
+            days=r.commute_days,
+            rate_per_km=r.commute_rate_per_km,
+            mode=r.commute_mode,
+            route=r.commute_route,
+        )
+    ):
+        return "Eigenbeleg (Entfernungspauschale)"
+    return status
+
+
 def cmd_list_expenses(args):
     """Listet Ausgaben."""
     db_path = Path(args.db)
@@ -132,31 +162,7 @@ def cmd_list_expenses(args):
                 if is_entertainment_category(r.category_eur_key)
                 else None
             )
-            status_str = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
-            if (
-                not r.receipt_name
-                and is_vehicle_use_category(r.category_eur_key)
-                and has_complete_vehicle_use_record(
-                    distance_km=r.trip_distance_km,
-                    rate_per_km=r.trip_rate_per_km,
-                    route=r.trip_route,
-                    purpose=r.trip_purpose,
-                )
-            ):
-                status_str = "Eigenbeleg (Fahrtdaten)"
-            elif (
-                not r.receipt_name
-                and is_commute_category(r.category_eur_key)
-                and has_complete_commute_record(
-                    payment_date=r.payment_date,
-                    distance_km=r.commute_distance_km,
-                    days=r.commute_days,
-                    rate_per_km=r.commute_rate_per_km,
-                    mode=r.commute_mode,
-                    route=r.commute_route,
-                )
-            ):
-                status_str = "Eigenbeleg (Entfernungspauschale)"
+            status_str = _expense_booking_status(r)
             writer.writerow(
                 [
                     r.id,
@@ -301,31 +307,7 @@ def cmd_list_expenses(args):
         vat_in_total = 0.0
         for r in rows:
             cat_str = format_category_label(r.category_name, r.category_eur_key, year)
-            status = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
-            if (
-                not r.receipt_name
-                and is_vehicle_use_category(r.category_eur_key)
-                and has_complete_vehicle_use_record(
-                    distance_km=r.trip_distance_km,
-                    rate_per_km=r.trip_rate_per_km,
-                    route=r.trip_route,
-                    purpose=r.trip_purpose,
-                )
-            ):
-                status = "Eigenbeleg (Fahrtdaten)"
-            elif (
-                not r.receipt_name
-                and is_commute_category(r.category_eur_key)
-                and has_complete_commute_record(
-                    payment_date=r.payment_date,
-                    distance_km=r.commute_distance_km,
-                    days=r.commute_days,
-                    rate_per_km=r.commute_rate_per_km,
-                    mode=r.commute_mode,
-                    route=r.commute_route,
-                )
-            ):
-                status = "Eigenbeleg (Entfernungspauschale)"
+            status = _expense_booking_status(r)
             if full_view and has_vat:
                 vout_str = f"{r.vat_output:.2f}" if r.vat_output else ""
                 vin_str = f"{r.vat_input:.2f}" if r.vat_input else ""
@@ -625,30 +607,6 @@ def cmd_list_income(args):
         for r in rows:
             cat_str = format_category_label(r.category_name, r.category_eur_key, year)
             status = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
-            if (
-                not r.receipt_name
-                and is_vehicle_use_category(r.category_eur_key)
-                and has_complete_vehicle_use_record(
-                    distance_km=r.trip_distance_km,
-                    rate_per_km=r.trip_rate_per_km,
-                    route=r.trip_route,
-                    purpose=r.trip_purpose,
-                )
-            ):
-                status = "Eigenbeleg (Fahrtdaten)"
-            elif (
-                not r.receipt_name
-                and is_commute_category(r.category_eur_key)
-                and has_complete_commute_record(
-                    payment_date=r.payment_date,
-                    distance_km=r.commute_distance_km,
-                    days=r.commute_days,
-                    rate_per_km=r.commute_rate_per_km,
-                    mode=r.commute_mode,
-                    route=r.commute_route,
-                )
-            ):
-                status = "Eigenbeleg (Entfernungspauschale)"
             amount_str = f"{r.amount_eur:.2f}"
             vat_str = f"{r.vat_output:.2f}" if r.vat_output else ""
             if full_view:

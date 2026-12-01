@@ -155,6 +155,13 @@ wird von `create_expense`, `update_expense` und `importers.py` verwendet.
 - Für jede Buchung in `Fahrtkosten (Nutzungseinlage)` gilt: `amount_eur < 0`
   (positive Beträge/Erstattungen werden abgewiesen:
   `invalid_vehicle_use_sign`).
+- Warnhinweise (`warnings_out`):
+  - Bei `trip_vehicle_type == "custom"` weist der Service auf die Pflicht zum
+    Einzelnachweis der tatsächlichen Fahrzeuggesamtkosten (Fahrtenbuch/Belegsammlung)
+    und das Verbot der Zweckentfremdung für die Entfernungspauschale hin.
+  - Fehlt ein vollständiger strukturierter Eigenbeleg (`--km`, `--route`,
+    `--purpose`), warnt der Service direkt bei Anlage/Aktualisierung, sodass
+    die fehlenden Felder zeitnah ergänzt werden können.
 
 ### 2. Kategoriensperre und Steuer-Guardrails
 

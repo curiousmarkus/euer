@@ -7,6 +7,9 @@ import sqlite3
 
 from euercli.db import get_db_connection
 from euercli.migrations import MIGRATIONS
+from euercli.services.commute import resolve_commute_fields
+from euercli.services.errors import ValidationError
+from euercli.services.expenses import create_expense, update_expense
 from tests.cli_test_base import REPO_ROOT, BaseCLITestCase
 
 
@@ -89,7 +92,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
             ],
             check=True,
         )
-        self.run_cli(
+        custom_res = self.run_cli(
             [
                 "add",
                 "expense",
@@ -110,6 +113,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
             ],
             check=True,
         )
+        self.assertIn("Fahrtenbuch/Belegsammlung", custom_res.stderr)
         with get_db_connection(self.db_path) as conn:
             rows = conn.execute(
                 "SELECT amount_eur, trip_rate_per_km, trip_vehicle_type FROM expenses ORDER BY id"
@@ -233,7 +237,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
         receipts_root.mkdir()
         self.write_config(f'[receipts]\nroot = "{receipts_root}"\n')
 
-        self.run_cli(
+        manual_res = self.run_cli(
             [
                 "add",
                 "expense",
@@ -248,6 +252,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
             ],
             check=True,
         )
+        self.assertIn("Eigenbeleg-Angaben", manual_res.stderr)
         inc = self.run_cli(["incomplete", "list"], check=True)
         self.assertIn("Fahrt ohne Details", inc.stdout)
         self.assertIn("trip_distance_km", inc.stdout)
@@ -413,6 +418,37 @@ class TestCommuteAllowance(BaseCLITestCase):
             self.assertEqual(rows[1]["private_classification"], "none")
             self.assertIsNone(rows[1]["account"])
 
+        # private_classification bei other + Privatkonto bleibt (False, 'none') ohne explizites --private-paid
+        self.write_config(
+            '[accounts]\nprivate = ["p-giro"]\n[receipts]\nroot = "' + str(receipts_root) + '"\n'
+        )
+        self.run_cli(
+            [
+                "update",
+                "expense",
+                "2",
+                "--account",
+                "p-giro",
+                "--reasoning",
+                "ÖPNV-Ticket von Privatkonto gezahlt, bleibt other ohne Kfz-Einlage",
+            ],
+            check=True,
+        )
+        with get_db_connection(self.db_path) as conn:
+            other_priv_row = conn.execute(
+                "SELECT account, is_private_paid, private_classification FROM expenses WHERE id = 2"
+            ).fetchone()
+            self.assertEqual(other_priv_row["account"], "p-giro")
+            self.assertEqual(other_priv_row["is_private_paid"], 0)
+            self.assertEqual(other_priv_row["private_classification"], "none")
+
+        # list income bricht bei gemischter Nutzung nicht ab
+        self.run_cli(
+            ["add", "income", "--date", "2026-10-01", "--source", "Kunde", "--amount", "100.00"],
+            check=True,
+        )
+        self.run_cli(["list", "income", "--year", "2026"], check=True)
+
         # update commute
         upd = self.run_cli(
             [
@@ -430,9 +466,9 @@ class TestCommuteAllowance(BaseCLITestCase):
 
         # Weder incomplete list noch receipt check melden vollständige Pendel-Einträge
         inc = self.run_cli(["incomplete", "list"], check=True)
-        self.assertNotIn("Entfernungspauschale", inc.stdout)
-        rc = self.run_cli(["receipt", "check", "--year", "2026"], check=True)
-        self.assertNotIn("Entfernungspauschale", rc.stdout)
+        self.assertNotIn("Entfernungspauschale: Wohnung", inc.stdout)
+        rc = self.run_cli(["receipt", "check", "--year", "2026"])
+        self.assertNotIn("Entfernungspauschale: Wohnung", rc.stdout)
 
         # private-summary zählt nur private-car (136.80 EUR), nicht other (190.00 EUR)
         priv = self.run_cli(["private-summary", "--year", "2026"], check=True)
@@ -476,6 +512,18 @@ class TestCommuteAllowance(BaseCLITestCase):
             )
             self.assertNotEqual(res.returncode, 0, extra)
 
+        # Sub-Cent-Beträge bei commute abweisen (Spec 032 c4)
+        with self.assertRaises(ValidationError) as ctx:
+            resolve_commute_fields(
+                payment_date="2026-05-01",
+                amount_eur=-38.004,
+                distance_km=10,
+                days=10,
+                mode="other",
+                route="Wohnung – Büro",
+            )
+        self.assertEqual(ctx.exception.code, "invalid_commute_cents")
+
         # Großes Ausgabe-Volumen/Konto über add expense bei Entfernungspauschale abweisen
         for extra in (["--account", "girokonto"], ["--vat", "1.00"], ["--rc", "eu"]):
             res = self.run_cli(
@@ -494,6 +542,63 @@ class TestCommuteAllowance(BaseCLITestCase):
                 ]
             )
             self.assertNotEqual(res.returncode, 0, extra)
+
+        # Jahressummen-Plausibilität commute_days (> 250 Warnung, > 366 Fehler)
+        warn_days = self.run_cli(
+            [
+                "add",
+                "commute",
+                "--date",
+                "2026-06-30",
+                "--km",
+                "10",
+                "--days",
+                "200",
+                "--mode",
+                "private-car",
+                "--route",
+                "Wohnung – Büro",
+            ],
+            check=True,
+        )
+        self.assertEqual(warn_days.returncode, 0)
+        warn_days_2 = self.run_cli(
+            [
+                "add",
+                "commute",
+                "--date",
+                "2026-07-31",
+                "--km",
+                "10",
+                "--days",
+                "60",
+                "--mode",
+                "private-car",
+                "--route",
+                "Wohnung – Büro",
+            ],
+            check=True,
+        )
+        self.assertIn("260 Tage", warn_days_2.stderr)
+
+        err_days = self.run_cli(
+            [
+                "add",
+                "commute",
+                "--date",
+                "2026-08-31",
+                "--km",
+                "10",
+                "--days",
+                "110",
+                "--mode",
+                "private-car",
+                "--route",
+                "Wohnung – Büro",
+            ]
+        )
+        self.assertNotEqual(err_days.returncode, 0)
+        self.assertIn("366", err_days.stderr)
 
     def test_commute_4500_eur_annual_cap_for_other_in_summary(self) -> None:
         # 50 km * 250 Tage * 0.38 = 4750.00 EUR (250.00 EUR über 4.500-EUR-Deckel)
@@ -536,8 +641,10 @@ class TestCommuteAllowance(BaseCLITestCase):
         )
 
         summary = self.run_cli(["summary", "--year", "2026"], check=True)
-        # Zeile 74 wirksamer Ansatz: 4500.00 + 76.00 = 4576.00; nicht abziehbarer Überhang: 250.00
+        # Zeile 74 wirksamer Ansatz: 4500.00 + 76.00 = 4576.00; Rohbetrag: -4826.00; Überhang: 250.00
         self.assertIn("-4576.00 EUR", summary.stdout)
+        self.assertIn("erfasst vor Deckelung", summary.stdout)
+        self.assertIn("-4826.00 EUR", summary.stdout)
         self.assertIn("250.00 EUR", summary.stdout)
         self.assertIn("4.500 EUR Deckel", summary.stdout)
 
@@ -633,5 +740,79 @@ class TestMigrations013And014(BaseCLITestCase):
             ).fetchone()
             self.assertIsNotNone(commute_cat)
             self.assertEqual(commute_cat["eur_line"], 74)
+        finally:
+            conn.close()
+
+    def test_update_commute_other_preserves_manual_private_paid(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            exp = create_expense(
+                conn,
+                payment_date="2026-06-30",
+                commute_distance_km=15,
+                commute_days=10,
+                commute_mode="other",
+                commute_route="Wohnung – Büro",
+                private_paid=True,
+                reasoning="Manuell als privat markiert",
+            )
+            self.assertTrue(exp.is_private_paid)
+            self.assertEqual(exp.private_classification, "manual")
+
+            updated = update_expense(
+                conn,
+                record_id=exp.id,
+                commute_days=12,
+                tax_mode="standard",
+                audit_user="test",
+                reasoning="Korrektur auf 12 Arbeitstage",
+            )
+            self.assertTrue(updated.is_private_paid)
+            self.assertEqual(updated.private_classification, "manual")
+            self.assertAlmostEqual(updated.amount_eur, -68.40, places=2)
+
+            cleared = update_expense(
+                conn,
+                record_id=exp.id,
+                private_paid=False,
+                tax_mode="standard",
+                audit_user="test",
+                reasoning="Manuelle Privatmarkierung aufgehoben",
+            )
+            self.assertFalse(cleared.is_private_paid)
+            self.assertEqual(cleared.private_classification, "none")
+        finally:
+            conn.close()
+
+    def test_default_vendor_is_trimmed_for_long_routes(self):
+        long_route = "München Hauptbahnhof – " + ("Zwischenstopp – " * 12) + "Hamburg"
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            trip = create_expense(
+                conn,
+                payment_date="2026-07-10",
+                trip_distance_km=100.0,
+                trip_route=long_route,
+                trip_purpose="Kundentermin",
+                reasoning="Dienstfahrt mit langer Streckenbeschreibung",
+            )
+            self.assertLessEqual(len(trip.vendor), 120)
+            self.assertTrue(trip.vendor.startswith("Fahrt: "))
+            self.assertTrue(trip.vendor.endswith("…"))
+
+            commute = create_expense(
+                conn,
+                payment_date="2026-07-31",
+                commute_distance_km=10,
+                commute_days=5,
+                commute_mode="private_car",
+                commute_route=long_route,
+                reasoning="Pendelstrecke mit langer Beschreibung",
+            )
+            self.assertLessEqual(len(commute.vendor), 120)
+            self.assertTrue(commute.vendor.startswith("Entfernungspauschale: "))
+            self.assertTrue(commute.vendor.endswith("…"))
         finally:
             conn.close()
