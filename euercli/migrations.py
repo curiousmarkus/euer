@@ -6,12 +6,14 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .schema import (
+    COMMUTE_COLUMNS,
     DECISION_COLUMNS,
     INTERNAL_TRANSFER_COLUMNS,
     INTERNAL_TRANSFER_SCHEMA,
     PRIVATE_TRANSFER_SCHEMA,
     SCHEMA,
     SEED_CATEGORIES,
+    VEHICLE_USE_COLUMNS,
 )
 from .services.eur import category_key_for_name
 
@@ -649,6 +651,55 @@ def _apply_012(conn: sqlite3.Connection) -> None:
     _apply_ddl(conn, INTERNAL_TRANSFER_SCHEMA)
 
 
+def _preflight_013(conn: sqlite3.Connection) -> MigrationImpact:
+    return MigrationImpact(
+        affected_count=0,
+        description="Ergänzt strukturierte Fahrtkosten-Felder für Nutzungseinlagen (Spec 031)",
+    )
+
+
+def _apply_013(conn: sqlite3.Connection) -> None:
+    tables = _get_tables(conn)
+    if "expenses" in tables:
+        exp_cols = _get_table_columns(conn, "expenses")
+        for name, ddl in VEHICLE_USE_COLUMNS.items():
+            if name not in exp_cols:
+                conn.execute(f"ALTER TABLE expenses ADD COLUMN {name} {ddl}")
+
+
+def _preflight_014(conn: sqlite3.Connection) -> MigrationImpact:
+    return MigrationImpact(
+        affected_count=0,
+        description=("Ergänzt Entfernungspauschale-Kategorie und -Felder an Ausgaben (Spec 032)"),
+    )
+
+
+def _apply_014(conn: sqlite3.Connection) -> None:
+    tables = _get_tables(conn)
+    if "expenses" in tables:
+        exp_cols = _get_table_columns(conn, "expenses")
+        for name, ddl in COMMUTE_COLUMNS.items():
+            if name not in exp_cols:
+                conn.execute(f"ALTER TABLE expenses ADD COLUMN {name} {ddl}")
+    if "categories" in tables:
+        cat_name = "Entfernungspauschale (Wohnung–Betriebsstätte)"
+        existing = conn.execute(
+            "SELECT id, eur_key FROM categories WHERE name = ? AND type = 'expense'",
+            (cat_name,),
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                "INSERT INTO categories (uuid, name, eur_line, eur_key, type) "
+                "VALUES (?, ?, ?, ?, 'expense')",
+                (str(uuid.uuid4()), cat_name, 74, "commute_allowance"),
+            )
+        elif not existing[1]:
+            conn.execute(
+                "UPDATE categories SET eur_key = 'commute_allowance' WHERE id = ?",
+                (existing[0],),
+            )
+
+
 # Registrierte Migrationen in sequentieller Reihenfolge
 MIGRATIONS: list[Migration] = [
     Migration(
@@ -710,6 +761,18 @@ MIGRATIONS: list[Migration] = [
         "Kontobewegungen, Privatkonten und Einnahmenklassifikation (Spec 030)",
         _preflight_012,
         _apply_012,
+    ),
+    Migration(
+        "013_vehicle_use_fields",
+        "Strukturierte Fahrtkosten für private Fahrzeuge (Spec 031)",
+        _preflight_013,
+        _apply_013,
+    ),
+    Migration(
+        "014_commute_allowance_fields",
+        "Entfernungspauschale Wohnung–Betriebsstätte (Spec 032)",
+        _preflight_014,
+        _apply_014,
     ),
 ]
 
@@ -807,6 +870,10 @@ def detect_legacy_schema_state(conn: sqlite3.Connection) -> tuple[str, list[str]
         and {"is_private_received", "private_classification"}.issubset(inc_cols)
     ):
         satisfied.append("012_account_movements")
+    if VEHICLE_USE_COLUMNS.keys() <= exp_cols.keys():
+        satisfied.append("013_vehicle_use_fields")
+    if COMMUTE_COLUMNS.keys() <= exp_cols.keys():
+        satisfied.append("014_commute_allowance_fields")
 
     current_version = satisfied[-1] if satisfied else "unbekannt"
     return (f"{current_version} (abgeleitet)", satisfied)
@@ -858,6 +925,20 @@ def get_migration_plan(
         if missing_inc:
             raise ValueError(
                 f"Schemastand 012 unvollständig: In income fehlen {', '.join(sorted(missing_inc))}."
+            )
+    if "013_vehicle_use_fields" in applied:
+        missing_veh = VEHICLE_USE_COLUMNS.keys() - _get_table_columns(conn, "expenses").keys()
+        if missing_veh:
+            raise ValueError(
+                "Schemastand 013 unvollständig: In expenses fehlen "
+                f"{', '.join(sorted(missing_veh))}."
+            )
+    if "014_commute_allowance_fields" in applied:
+        missing_com = COMMUTE_COLUMNS.keys() - _get_table_columns(conn, "expenses").keys()
+        if missing_com:
+            raise ValueError(
+                "Schemastand 014 unvollständig: In expenses fehlen "
+                f"{', '.join(sorted(missing_com))}."
             )
 
     legacy_stamps: list[str] = []

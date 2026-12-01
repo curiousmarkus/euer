@@ -10,8 +10,11 @@ from pathlib import Path
 
 from ..config import get_receipt_config, load_config, resolve_receipt_path
 from ..db import get_db_connection
+from ..services.commute import has_complete_commute_record
 from ..services.errors import ValidationError
+from ..services.eur import is_commute_category, is_vehicle_use_category
 from ..services.receipts import ScanError, UnbookedResult, find_unbooked_receipts
+from ..services.vehicle_use import has_complete_vehicle_use_record
 
 
 def _load_receipt_config(config: dict):
@@ -124,8 +127,13 @@ def cmd_receipt_check(args):
     # Ausgaben prüfen
     if args.type in (None, "expense"):
         expenses = conn.execute(
-            """SELECT e.id, e.payment_date, e.invoice_date, e.vendor, e.receipt_name
+            """SELECT e.id, e.payment_date, e.invoice_date, e.vendor, e.receipt_name,
+                      c.eur_key,
+                      e.trip_distance_km, e.trip_rate_per_km, e.trip_route, e.trip_purpose,
+                      e.commute_distance_km, e.commute_days, e.commute_rate_per_km,
+                      e.commute_mode, e.commute_route
                FROM expenses e
+               LEFT JOIN categories c ON e.category_id = c.id
                WHERE strftime('%Y', COALESCE(e.payment_date, e.invoice_date)) = ?
                  AND e.deleted_at IS NULL
                ORDER BY COALESCE(e.payment_date, e.invoice_date), e.id""",
@@ -138,6 +146,22 @@ def cmd_receipt_check(args):
             display_date = r["payment_date"] or r["invoice_date"] or ""
             total_count["expenses"] += 1
             if not r["receipt_name"]:
+                if is_vehicle_use_category(r["eur_key"]) and has_complete_vehicle_use_record(
+                    distance_km=r["trip_distance_km"],
+                    rate_per_km=r["trip_rate_per_km"],
+                    route=r["trip_route"],
+                    purpose=r["trip_purpose"],
+                ):
+                    continue
+                if is_commute_category(r["eur_key"]) and has_complete_commute_record(
+                    payment_date=r["payment_date"],
+                    distance_km=r["commute_distance_km"],
+                    days=r["commute_days"],
+                    rate_per_km=r["commute_rate_per_km"],
+                    mode=r["commute_mode"],
+                    route=r["commute_route"],
+                ):
+                    continue
                 missing_expenses.append((r["id"], display_date, r["vendor"], "(kein Beleg)", []))
                 missing_count["expenses"] += 1
                 continue

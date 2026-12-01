@@ -4,6 +4,7 @@ from .internal_transfers import validate_linked_expense_update
 from .utils import is_private_account
 
 USAGE_CONTRIBUTION_CATEGORY = "Fahrtkosten (Nutzungseinlage)"
+COMMUTE_ALLOWANCE_CATEGORY = "Entfernungspauschale (Wohnung–Betriebsstätte)"
 
 
 def classify_expense_private_paid(
@@ -12,13 +13,29 @@ def classify_expense_private_paid(
     category_name: str | None,
     private_accounts: list[str],
     manual_override: bool = False,
+    category_eur_key: str | None = None,
+    commute_mode: str | None = None,
 ) -> tuple[bool, str]:
     """Klassifiziert eine Ausgabe als private Sacheinlage."""
     if manual_override:
         return (True, "manual")
 
-    if category_name and category_name == USAGE_CONTRIBUTION_CATEGORY:
+    if category_eur_key == "vehicle_use_contribution" or (
+        category_name and category_name == USAGE_CONTRIBUTION_CATEGORY
+    ):
         return (True, "category_rule")
+
+    if category_eur_key == "commute_allowance" or (
+        category_name and category_name == COMMUTE_ALLOWANCE_CATEGORY
+    ):
+        if commute_mode == "private_car":
+            return (True, "category_rule")
+        if account:
+            normalized = account.strip().lower()
+            for item in private_accounts:
+                if normalized == item.strip().lower():
+                    return (True, "account_rule")
+        return (False, "none")
 
     if account:
         normalized = account.strip().lower()
@@ -58,9 +75,9 @@ def reconcile_private_expenses(
     query += " ORDER BY COALESCE(payment_date, invoice_date) ASC, id ASC"
 
     category_rows = conn.execute(
-        "SELECT id, name FROM categories WHERE type = 'expense'"
+        "SELECT id, name, eur_key FROM categories WHERE type = 'expense'"
     ).fetchall()
-    category_lookup = {row["id"]: row["name"] for row in category_rows}
+    category_lookup = {row["id"]: (row["name"], row["eur_key"]) for row in category_rows}
 
     checked = 0
     changed = 0
@@ -77,11 +94,16 @@ def reconcile_private_expenses(
             skipped_manual += 1
             continue
 
-        category_name = category_lookup.get(row["category_id"])
+        category_info = category_lookup.get(row["category_id"])
+        category_name = category_info[0] if category_info else None
+        category_eur_key = category_info[1] if category_info else None
+        commute_mode = row["commute_mode"] if "commute_mode" in row.keys() else None
         new_is_private_paid, new_classification = classify_expense_private_paid(
             account=row["account"],
             category_name=category_name,
             private_accounts=private_accounts,
+            category_eur_key=category_eur_key,
+            commute_mode=commute_mode,
         )
 
         if new_is_private_paid == old_is_private_paid and new_classification == old_classification:

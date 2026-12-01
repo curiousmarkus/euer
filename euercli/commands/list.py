@@ -6,12 +6,15 @@ from pathlib import Path
 from ..config import get_ledger_accounts, load_config
 from ..db import get_db_connection
 from ..services.categories import get_category_list
+from ..services.commute import has_complete_commute_record
 from ..services.entertainment import calculate_entertainment_breakdown
 from ..services.errors import ValidationError
 from ..services.eur import (
     get_category_display_name,
     get_category_eur_line,
+    is_commute_category,
     is_entertainment_category,
+    is_vehicle_use_category,
 )
 from ..services.expenses import list_expenses
 from ..services.income import list_income
@@ -21,6 +24,7 @@ from ..services.private_transfers import (
     get_private_received_income,
     get_private_transfer_list,
 )
+from ..services.vehicle_use import has_complete_vehicle_use_record
 from ..utils import format_rc_type
 
 
@@ -103,6 +107,16 @@ def cmd_list_expenses(args):
                 "Bewirtung Kostenbasis",
                 "Bewirtung abziehbar",
                 "Bewirtung nicht abziehbar",
+                "Kilometer",
+                "Kilometersatz",
+                "Fahrzeugtyp",
+                "Strecke",
+                "Anlass",
+                "Entfernung (km)",
+                "Arbeitstage",
+                "Entfernungspauschale Satz",
+                "Fortbewegungsart",
+                "Pendelstrecke",
                 "Rechnungsnummer",
             ]
         )
@@ -118,6 +132,31 @@ def cmd_list_expenses(args):
                 if is_entertainment_category(r.category_eur_key)
                 else None
             )
+            status_str = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
+            if (
+                not r.receipt_name
+                and is_vehicle_use_category(r.category_eur_key)
+                and has_complete_vehicle_use_record(
+                    distance_km=r.trip_distance_km,
+                    rate_per_km=r.trip_rate_per_km,
+                    route=r.trip_route,
+                    purpose=r.trip_purpose,
+                )
+            ):
+                status_str = "Eigenbeleg (Fahrtdaten)"
+            elif (
+                not r.receipt_name
+                and is_commute_category(r.category_eur_key)
+                and has_complete_commute_record(
+                    payment_date=r.payment_date,
+                    distance_km=r.commute_distance_km,
+                    days=r.commute_days,
+                    rate_per_km=r.commute_rate_per_km,
+                    mode=r.commute_mode,
+                    route=r.commute_route,
+                )
+            ):
+                status_str = "Eigenbeleg (Entfernungspauschale)"
             writer.writerow(
                 [
                     r.id,
@@ -128,7 +167,7 @@ def cmd_list_expenses(args):
                     f"{r.amount_eur:.2f}",
                     r.account or "",
                     r.receipt_name or "",
-                    infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name),
+                    status_str,
                     r.foreign_amount or "",
                     r.notes or "",
                     format_rc_type(r.rc_type),
@@ -151,6 +190,16 @@ def cmd_list_expenses(args):
                         if entertainment and entertainment.non_deductible_eur is not None
                         else ""
                     ),
+                    f"{r.trip_distance_km:g}" if r.trip_distance_km is not None else "",
+                    f"{r.trip_rate_per_km:.2f}" if r.trip_rate_per_km is not None else "",
+                    r.trip_vehicle_type or "",
+                    r.trip_route or "",
+                    r.trip_purpose or "",
+                    str(r.commute_distance_km) if r.commute_distance_km is not None else "",
+                    str(r.commute_days) if r.commute_days is not None else "",
+                    f"{r.commute_rate_per_km:.2f}" if r.commute_rate_per_km is not None else "",
+                    r.commute_mode or "",
+                    r.commute_route or "",
                     r.invoice_number or "",
                 ]
             )
@@ -253,6 +302,30 @@ def cmd_list_expenses(args):
         for r in rows:
             cat_str = format_category_label(r.category_name, r.category_eur_key, year)
             status = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
+            if (
+                not r.receipt_name
+                and is_vehicle_use_category(r.category_eur_key)
+                and has_complete_vehicle_use_record(
+                    distance_km=r.trip_distance_km,
+                    rate_per_km=r.trip_rate_per_km,
+                    route=r.trip_route,
+                    purpose=r.trip_purpose,
+                )
+            ):
+                status = "Eigenbeleg (Fahrtdaten)"
+            elif (
+                not r.receipt_name
+                and is_commute_category(r.category_eur_key)
+                and has_complete_commute_record(
+                    payment_date=r.payment_date,
+                    distance_km=r.commute_distance_km,
+                    days=r.commute_days,
+                    rate_per_km=r.commute_rate_per_km,
+                    mode=r.commute_mode,
+                    route=r.commute_route,
+                )
+            ):
+                status = "Eigenbeleg (Entfernungspauschale)"
             if full_view and has_vat:
                 vout_str = f"{r.vat_output:.2f}" if r.vat_output else ""
                 vin_str = f"{r.vat_input:.2f}" if r.vat_input else ""
@@ -364,6 +437,19 @@ def cmd_list_expenses(args):
                     if breakdown.provisional:
                         detail += " (vorläufig, Belegprüfung offen)"
                 print(f"      Bewirtung #{r.id}: {detail}")
+            elif is_vehicle_use_category(r.category_eur_key) and r.trip_distance_km is not None:
+                print(
+                    f"      Fahrtkosten #{r.id}: {r.trip_distance_km:g} km × "
+                    f"{(r.trip_rate_per_km or 0):.2f} EUR/km ({r.trip_vehicle_type or 'car'}), "
+                    f"Strecke: {r.trip_route or '-'}, Anlass: {r.trip_purpose or '-'}"
+                )
+            elif is_commute_category(r.category_eur_key) and r.commute_distance_km is not None:
+                mode_cli = (r.commute_mode or "other").replace("_", "-")
+                print(
+                    f"      Entfernungspauschale #{r.id}: {r.commute_distance_km} km × "
+                    f"{r.commute_days} Tage × {(r.commute_rate_per_km or 0):.2f} EUR/km "
+                    f"({mode_cli}), Strecke: {r.commute_route or '-'}"
+                )
             total += r.amount_eur
         print("-" * len(header))
         if full_view and has_vat:
@@ -539,6 +625,30 @@ def cmd_list_income(args):
         for r in rows:
             cat_str = format_category_label(r.category_name, r.category_eur_key, year)
             status = infer_booking_status(r.payment_date, r.invoice_date, r.receipt_name)
+            if (
+                not r.receipt_name
+                and is_vehicle_use_category(r.category_eur_key)
+                and has_complete_vehicle_use_record(
+                    distance_km=r.trip_distance_km,
+                    rate_per_km=r.trip_rate_per_km,
+                    route=r.trip_route,
+                    purpose=r.trip_purpose,
+                )
+            ):
+                status = "Eigenbeleg (Fahrtdaten)"
+            elif (
+                not r.receipt_name
+                and is_commute_category(r.category_eur_key)
+                and has_complete_commute_record(
+                    payment_date=r.payment_date,
+                    distance_km=r.commute_distance_km,
+                    days=r.commute_days,
+                    rate_per_km=r.commute_rate_per_km,
+                    mode=r.commute_mode,
+                    route=r.commute_route,
+                )
+            ):
+                status = "Eigenbeleg (Entfernungspauschale)"
             amount_str = f"{r.amount_eur:.2f}"
             vat_str = f"{r.vat_output:.2f}" if r.vat_output else ""
             if full_view:

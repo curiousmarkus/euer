@@ -5,7 +5,30 @@ DECISION_COLUMNS = {
     "decision_status_reasons": """TEXT NOT NULL DEFAULT '["reasoning_missing"]'""",
 }
 
+VEHICLE_USE_COLUMNS = {
+    "trip_distance_km": "REAL CHECK(trip_distance_km IS NULL OR trip_distance_km > 0)",
+    "trip_rate_per_km": "REAL CHECK(trip_rate_per_km IS NULL OR trip_rate_per_km > 0)",
+    "trip_vehicle_type": (
+        "TEXT CHECK(trip_vehicle_type IS NULL OR "
+        "trip_vehicle_type IN ('car', 'motorcycle', 'custom'))"
+    ),
+    "trip_route": "TEXT",
+    "trip_purpose": "TEXT",
+}
+
+COMMUTE_COLUMNS = {
+    "commute_distance_km": "INTEGER CHECK(commute_distance_km IS NULL OR commute_distance_km > 0)",
+    "commute_days": "INTEGER CHECK(commute_days IS NULL OR commute_days > 0)",
+    "commute_rate_per_km": "REAL CHECK(commute_rate_per_km IS NULL OR commute_rate_per_km > 0)",
+    "commute_mode": (
+        "TEXT CHECK(commute_mode IS NULL OR commute_mode IN ('private_car', 'other'))"
+    ),
+    "commute_route": "TEXT",
+}
+
 _DECISION_DDL = ",\n    ".join(f"{name} {spec}" for name, spec in DECISION_COLUMNS.items())
+_VEHICLE_USE_DDL = ",\n    ".join(f"{name} {spec}" for name, spec in VEHICLE_USE_COLUMNS.items())
+_COMMUTE_DDL = ",\n    ".join(f"{name} {spec}" for name, spec in COMMUTE_COLUMNS.items())
 
 
 PRIVATE_TRANSFER_SCHEMA = f"""
@@ -117,6 +140,8 @@ CREATE TABLE IF NOT EXISTS expenses (
     entertainment_tip_eur REAL CHECK(entertainment_tip_eur IS NULL OR entertainment_tip_eur >= 0),
     entertainment_vat_status TEXT CHECK(entertainment_vat_status IS NULL OR
         entertainment_vat_status IN ('deductible', 'no_deduction', 'needs_review')),
+    {_VEHICLE_USE_DDL},
+    {_COMMUTE_DDL},
     is_private_paid INTEGER NOT NULL DEFAULT 0 CHECK(is_private_paid IN (0, 1)),
     private_classification TEXT NOT NULL DEFAULT 'none'
         CHECK(private_classification IN ('none', 'account_rule', 'category_rule', 'manual')),
@@ -211,6 +236,7 @@ SEED_CATEGORIES = [
     ("Bewirtungsaufwendungen", 63, "expense"),
     ("Verpflegungsmehraufwendungen", 64, "expense"),
     ("Fahrtkosten (Nutzungseinlage)", 71, "expense"),
+    ("Entfernungspauschale (Wohnung–Betriebsstätte)", 74, "expense"),
     ("Betriebseinnahmen als Kleinunternehmer", 12, "income"),
     ("Nicht steuerbare Umsätze", 13, "income"),
     ("Umsatzsteuerpflichtige Betriebseinnahmen", 15, "income"),

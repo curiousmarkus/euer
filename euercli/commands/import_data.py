@@ -48,7 +48,10 @@ def print_import_schema() -> None:
         "  category, account, ledger_account, foreign_amount, receipt_name, invoice_number, notes, rc, "
         "private_paid, is_private_received, private_classification, "
         "vat_input, vat_output, vat_rate, vat_code, tax_free"
-        ", entertainment_tip_eur, entertainment_vat_status, reasoning, assumptions (nur JSONL)"
+        ", entertainment_tip_eur, entertainment_vat_status, "
+        "trip_distance_km, trip_rate_per_km, trip_vehicle_type, trip_route, trip_purpose, "
+        "commute_distance_km, commute_days, commute_rate_per_km, commute_mode, commute_route, "
+        "reasoning, assumptions (nur JSONL)"
     )
     print()
     print("Minimaler JSONL-Datensatz (Ausgabe):")
@@ -79,6 +82,16 @@ def print_import_schema() -> None:
     print("  vat_input: vat_input, Vorsteuer, USt-VA")
     print("  entertainment_tip_eur: entertainment_tip_eur, tip, Trinkgeld")
     print("  entertainment_vat_status: entertainment_vat_status, Bewirtung Vorsteuerstatus")
+    print("  trip_distance_km: trip_distance_km, km, Kilometer")
+    print("  trip_rate_per_km: trip_rate_per_km, trip_rate, Kilometersatz")
+    print("  trip_vehicle_type: trip_vehicle_type, vehicle_type, Fahrzeugtyp")
+    print("  trip_route: trip_route, route, Strecke")
+    print("  trip_purpose: trip_purpose, purpose, Anlass")
+    print("  commute_distance_km: commute_distance_km, Entfernung (km)")
+    print("  commute_days: commute_days, days, Arbeitstage")
+    print("  commute_rate_per_km: commute_rate_per_km, commute_rate, Entfernungspauschale Satz")
+    print("  commute_mode: commute_mode, mode, Fortbewegungsart")
+    print("  commute_route: commute_route, Pendelstrecke")
     print("  vat_output: vat_output, Umsatzsteuer")
     print("  vat_rate: vat_rate, vat-rate, Steuersatz")
     print("  vat_code: vat_code, vat-code, Steuerklasse")
@@ -240,6 +253,16 @@ def cmd_import(args):
                 ("private_paid", bool(normalized["private_paid"])),
                 ("entertainment_tip_eur", normalized["entertainment_tip_raw"] is not None),
                 ("entertainment_vat_status", normalized["entertainment_vat_status"] is not None),
+                ("trip_distance_km", normalized["trip_distance_raw"] is not None),
+                ("trip_rate_per_km", normalized["trip_rate_raw"] is not None),
+                ("trip_vehicle_type", normalized["trip_vehicle_type"] is not None),
+                ("trip_route", normalized["trip_route"] is not None),
+                ("trip_purpose", normalized["trip_purpose"] is not None),
+                ("commute_distance_km", normalized["commute_distance_raw"] is not None),
+                ("commute_days", normalized["commute_days_raw"] is not None),
+                ("commute_rate_per_km", normalized["commute_rate_raw"] is not None),
+                ("commute_mode", normalized["commute_mode"] is not None),
+                ("commute_route", normalized["commute_route"] is not None),
                 ("category", normalized["category"] is not None),
                 ("party", normalized["party"] is not None),
                 ("invoice_date", normalized["invoice_date"] is not None),
@@ -280,11 +303,22 @@ def cmd_import(args):
             normalized_rows.append(normalized)
             continue
 
+        has_trip_calc = normalized["trip_distance_km"] is not None
+        has_commute_calc = (
+            normalized["commute_distance_km"] is not None
+            and normalized["commute_days"] is not None
+            and normalized["commute_mode"] is not None
+        )
         if not normalized["payment_date"] and not normalized["invoice_date"]:
             missing_fields.append("payment_date|invoice_date")
-        if normalized["amount_eur"] is None:
+        if normalized["amount_eur"] is None and not (
+            row_type == "expense" and (has_trip_calc or has_commute_calc)
+        ):
             missing_fields.append("amount_eur")
-        if not normalized["party"]:
+        if not normalized["party"] and not (
+            row_type == "expense"
+            and (normalized["trip_route"] is not None or normalized["commute_route"] is not None)
+        ):
             missing_fields.append("party")
         if normalized["vat_rate_raw"] is not None and normalized["vat_rate"] is None:
             missing_fields.append("invalid_vat_rate")
@@ -293,6 +327,19 @@ def cmd_import(args):
             and normalized["entertainment_tip_eur"] is None
         ):
             missing_fields.append("invalid_entertainment_tip")
+        if normalized["trip_distance_raw"] is not None and normalized["trip_distance_km"] is None:
+            missing_fields.append("invalid_trip_distance_km")
+        if normalized["trip_rate_raw"] is not None and normalized["trip_rate_per_km"] is None:
+            missing_fields.append("invalid_trip_rate_per_km")
+        if (
+            normalized["commute_distance_raw"] is not None
+            and normalized["commute_distance_km"] is None
+        ):
+            missing_fields.append("invalid_commute_distance_km")
+        if normalized["commute_days_raw"] is not None and normalized["commute_days"] is None:
+            missing_fields.append("invalid_commute_days")
+        if normalized["commute_rate_raw"] is not None and normalized["commute_rate_per_km"] is None:
+            missing_fields.append("invalid_commute_rate_per_km")
 
         rc_type = normalized["rc_type"]
         rc_raw = normalized["rc_raw"]
@@ -312,8 +359,25 @@ def cmd_import(args):
                 or normalized["private_classification_raw"] is not None
             ):
                 missing_fields.append("private_received_only_for_income")
-        elif rc_raw is not None or rc_jurisdiction_raw is not None:
-            missing_fields.append("rc_type_without_expense")
+        elif row_type == "income":
+            if rc_raw is not None or rc_jurisdiction_raw is not None:
+                missing_fields.append("rc_type_without_expense")
+            if any(
+                normalized[key] is not None
+                for key in (
+                    "trip_distance_raw",
+                    "trip_rate_raw",
+                    "trip_vehicle_type",
+                    "trip_route",
+                    "trip_purpose",
+                    "commute_distance_raw",
+                    "commute_days_raw",
+                    "commute_rate_raw",
+                    "commute_mode",
+                    "commute_route",
+                )
+            ):
+                missing_fields.append("vehicle_or_commute_fields_only_for_expense")
 
         expected_priv_flag = None
         expected_priv_cls = None
@@ -410,9 +474,9 @@ def cmd_import(args):
                     conn,
                     payment_date=str(payment_date) if payment_date is not None else None,
                     invoice_date=str(invoice_date) if invoice_date is not None else None,
-                    vendor=str(party),
+                    vendor=str(party) if party is not None else None,
                     category_name=str(category_name) if category_name is not None else None,
-                    amount_eur=float(amount),
+                    amount_eur=float(amount) if amount is not None else None,
                     reasoning=normalized["reasoning"],
                     assumptions=normalized["assumptions"],
                     account=str(account) if account is not None else None,
@@ -433,6 +497,16 @@ def cmd_import(args):
                     entertainment_tip_eur=entertainment_tip_eur,
                     entertainment_vat_status=entertainment_vat_status,
                     allow_historical_entertainment_vat=entertainment_vat_status is not None,
+                    trip_distance_km=normalized["trip_distance_km"],
+                    trip_rate_per_km=normalized["trip_rate_per_km"],
+                    trip_vehicle_type=normalized["trip_vehicle_type"],
+                    trip_route=normalized["trip_route"],
+                    trip_purpose=normalized["trip_purpose"],
+                    commute_distance_km=normalized["commute_distance_km"],
+                    commute_days=normalized["commute_days"],
+                    commute_rate_per_km=normalized["commute_rate_per_km"],
+                    commute_mode=normalized["commute_mode"],
+                    commute_route=normalized["commute_route"],
                     private_paid=bool(private_paid),
                     private_accounts=private_accounts,
                     audit_user=audit_user,
@@ -447,6 +521,7 @@ def cmd_import(args):
                     max_id=max_expense_id,
                     consumed_ids=consumed_pre_existing_expense_ids,
                     duplicate_cache=duplicate_cache,
+                    warnings_out=warnings,
                     auto_commit=False,
                 )
                 if created is None:

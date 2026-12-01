@@ -1,4 +1,5 @@
 from .add import (
+    cmd_add_commute,
     cmd_add_expense,
     cmd_add_income,
     cmd_add_private_deposit,
@@ -38,6 +39,7 @@ from .summary import cmd_summary
 from .trash import cmd_trash_empty, cmd_trash_list
 from .undo import cmd_undo
 from .update import (
+    cmd_update_commute,
     cmd_update_expense,
     cmd_update_income,
     cmd_update_private_transfer,
@@ -46,6 +48,7 @@ from .update import (
 from .vat_report import cmd_vat_report
 
 __all__ = [
+    "cmd_add_commute",
     "cmd_add_expense",
     "cmd_add_income",
     "cmd_add_private_deposit",
@@ -84,6 +87,7 @@ __all__ = [
     "cmd_trash_empty",
     "cmd_trash_list",
     "cmd_undo",
+    "cmd_update_commute",
     "cmd_update_expense",
     "cmd_update_income",
     "cmd_update_private_transfer",

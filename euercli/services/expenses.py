@@ -6,19 +6,39 @@ import uuid
 from ..db import row_to_dict
 from ..utils import compute_hash
 from .categories import get_category_by_name, resolve_ledger_account
+from .commute import (
+    COMMUTE_ANNUAL_CAP_OTHER_EUR,
+    get_commute_other_year_total,
+    resolve_commute_fields,
+)
 from .decisions import booking_write, record_booking, validate_decision
 from .duplicates import DuplicateAction, find_all_exact_duplicates
 from .entertainment import resolve_entertainment_fields
 from .errors import RecordNotFoundError, ValidationError
-from .eur import category_key_for_name, is_entertainment_category
+from .eur import (
+    category_key_for_name,
+    is_commute_category,
+    is_entertainment_category,
+    is_vehicle_use_category,
+)
 from .internal_transfers import (
     ensure_expense_not_linked_to_active_transfer,
     unlink_deleted_transfer_fees,
     validate_linked_expense_update,
 )
 from .models import Expense, LedgerAccount
-from .private_classification import classify_expense_private_paid
-from .utils import get_optional, hash_date, normalize_account_name, resolve_dates
+from .private_classification import (
+    COMMUTE_ALLOWANCE_CATEGORY,
+    USAGE_CONTRIBUTION_CATEGORY,
+    classify_expense_private_paid,
+)
+from .utils import (
+    get_optional,
+    hash_date,
+    is_private_account,
+    normalize_account_name,
+    resolve_dates,
+)
 from .validation import (
     DEFAULT_AMOUNT_THRESHOLD,
     check_fuzzy_duplicate,
@@ -33,6 +53,7 @@ from .vat import (
     validate_vat_code,
     validate_vat_rate,
 )
+from .vehicle_use import resolve_vehicle_use_fields
 
 VALID_RC_TYPES = {"none", "eu", "third_country", "unclassified"}
 CREATABLE_RC_TYPES = {"none", "eu", "third_country"}
@@ -73,6 +94,16 @@ def row_to_expense(row: sqlite3.Row) -> Expense:
         vat_code=get_optional(row, "vat_code"),
         entertainment_tip_eur=get_optional(row, "entertainment_tip_eur"),
         entertainment_vat_status=get_optional(row, "entertainment_vat_status"),
+        trip_distance_km=get_optional(row, "trip_distance_km"),
+        trip_rate_per_km=get_optional(row, "trip_rate_per_km"),
+        trip_vehicle_type=get_optional(row, "trip_vehicle_type"),
+        trip_route=get_optional(row, "trip_route"),
+        trip_purpose=get_optional(row, "trip_purpose"),
+        commute_distance_km=get_optional(row, "commute_distance_km"),
+        commute_days=get_optional(row, "commute_days"),
+        commute_rate_per_km=get_optional(row, "commute_rate_per_km"),
+        commute_mode=get_optional(row, "commute_mode"),
+        commute_route=get_optional(row, "commute_route"),
         is_private_paid=bool(get_optional(row, "is_private_paid") or 0),
         private_classification=get_optional(row, "private_classification") or "none",
         hash=get_optional(row, "hash"),
@@ -302,12 +333,94 @@ def migrate_legacy_entertainment_statuses(
     return len(rows)
 
 
+def _validate_non_cash_allowance_constraints(
+    *,
+    kind: str,
+    rc_type: str,
+    vat: float | None,
+    vat_input: float | None,
+    vat_rate: float | None,
+    vat_code: str | None,
+    account: str | None,
+    private_accounts: list[str],
+    private_paid: bool | None = None,
+    commute_mode: str | None = None,
+    reject_no_private_paid: bool = False,
+) -> None:
+    """Prüft einheitliche Steuer- und Kontosperren für Fahrtkosten und Entfernungspauschale."""
+    is_commute = kind == "commute"
+    label = "Entfernungspauschale" if is_commute else "Fahrtkosten (Nutzungseinlage)"
+    prefix = "commute" if is_commute else "vehicle_use"
+
+    if rc_type != "none":
+        raise ValidationError(
+            f"{label} mit Reverse Charge wird nicht unterstützt.",
+            code=f"unsupported_{prefix}_reverse_charge",
+        )
+    if (
+        (vat is not None and vat > 0)
+        or (vat_input is not None and vat_input > 0)
+        or (vat_rate is not None and vat_rate > 0)
+        or vat_code is not None
+    ):
+        raise ValidationError(
+            f"Bei {label} ist kein Vorsteuerabzug zulässig.",
+            code=f"{prefix}_vat_not_allowed",
+        )
+    if account and not is_private_account(account, private_accounts):
+        raise ValidationError(
+            f"Bei {label} ist kein betriebliches Zahlungskonto zulässig.",
+            code=f"{prefix}_business_account_not_allowed",
+            details={"account": account},
+        )
+    if reject_no_private_paid and not is_commute and private_paid is False:
+        raise ValidationError(
+            "Bei 'Fahrtkosten (Nutzungseinlage)' ist --no-private-paid nicht zulässig.",
+            code="vehicle_use_must_be_private_paid",
+        )
+    if (
+        reject_no_private_paid
+        and is_commute
+        and commute_mode == "private_car"
+        and private_paid is False
+    ):
+        raise ValidationError(
+            "Bei Entfernungspauschale mit Privat-PKW ist --no-private-paid nicht zulässig.",
+            code="commute_private_car_must_be_private_paid",
+        )
+
+
+def _check_commute_other_cap_warning(
+    conn: sqlite3.Connection,
+    *,
+    payment_date: str,
+    amount_eur: float,
+    commute_mode: str | None,
+    warnings_out: list[str] | None,
+    exclude_id: int | None = None,
+) -> None:
+    if warnings_out is None or commute_mode != "other" or len(payment_date) < 4:
+        return
+    from decimal import Decimal
+
+    year = int(payment_date[:4])
+    existing = get_commute_other_year_total(conn, year=year, exclude_id=exclude_id)
+    new_total = existing + abs(Decimal(str(amount_eur)))
+    if new_total > COMMUTE_ANNUAL_CAP_OTHER_EUR:
+        warnings_out.append(
+            f"Entfernungspauschale (other) für {year} erreicht {new_total:.2f} EUR und "
+            f"überschreitet den gesetzlichen Jahresdeckel von "
+            f"{COMMUTE_ANNUAL_CAP_OTHER_EUR:.2f} EUR (§ 9 Abs. 1 Nr. 4 EStG); "
+            "`euer summary` kappt den Abzug automatisch."
+        )
+
+
 @booking_write
 def create_expense(
     conn: sqlite3.Connection,
     *,
-    vendor: str,
-    amount_eur: float,
+    vendor: str | None = None,
+    amount_eur: float | None = None,
     payment_date: str | None = None,
     invoice_date: str | None = None,
     date: str | None = None,
@@ -331,6 +444,16 @@ def create_expense(
     entertainment_tip_eur: float | None = None,
     entertainment_vat_status: str | None = None,
     allow_historical_entertainment_vat: bool = False,
+    trip_distance_km: float | None = None,
+    trip_rate_per_km: float | None = None,
+    trip_vehicle_type: str | None = None,
+    trip_route: str | None = None,
+    trip_purpose: str | None = None,
+    commute_distance_km: int | float | None = None,
+    commute_days: int | float | None = None,
+    commute_rate_per_km: float | None = None,
+    commute_mode: str | None = None,
+    commute_route: str | None = None,
     private_paid: bool = False,
     private_accounts: list[str] | None = None,
     tax_mode: str = "small_business",
@@ -344,6 +467,7 @@ def create_expense(
     consumed_ids: set[int] | None = None,
     duplicate_cache: dict[tuple, list[int]] | None = None,
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
+    warnings_out: list[str] | None = None,
     auto_commit: bool = True,
 ) -> Expense | None:
     reasoning, assumptions = validate_decision(reasoning, assumptions)
@@ -357,11 +481,28 @@ def create_expense(
         payment_date=resolved_payment_date,
         invoice_date=resolved_invoice_date,
     )
-    validate_amount_threshold(
-        amount_eur=amount_eur,
-        threshold=amount_threshold,
-        force=force,
+
+    has_trip_inputs = any(
+        val is not None
+        for val in (trip_distance_km, trip_rate_per_km, trip_vehicle_type, trip_route, trip_purpose)
     )
+    has_commute_inputs = any(
+        val is not None
+        for val in (
+            commute_distance_km,
+            commute_days,
+            commute_rate_per_km,
+            commute_mode,
+            commute_route,
+        )
+    )
+
+    effective_category_name = category_name
+    if effective_category_name is None and ledger_account_key is None:
+        if has_trip_inputs and not has_commute_inputs:
+            effective_category_name = USAGE_CONTRIBUTION_CATEGORY
+        elif has_commute_inputs and not has_trip_inputs:
+            effective_category_name = COMMUTE_ALLOWANCE_CATEGORY
 
     (
         category_id,
@@ -370,27 +511,131 @@ def create_expense(
         resolved_category_key,
     ) = _resolve_expense_category(
         conn,
-        category_name=category_name,
+        category_name=effective_category_name,
         ledger_account_key=ledger_account_key,
         ledger_accounts=ledger_accounts,
     )
     resolved_rc_type = _resolve_create_rc_type(rc_type)
 
-    resolved_vat_input, resolved_vat_output = _resolve_create_vat(
-        tax_mode=tax_mode,
-        is_rc=resolved_rc_type != "none",
-        amount_eur=amount_eur,
-        legacy_vat=vat,
-        vat_input=vat_input,
-        vat_output=vat_output,
-        skip_vat_auto=skip_vat_auto,
+    is_vehicle_use = is_vehicle_use_category(resolved_category_key)
+    is_commute = is_commute_category(resolved_category_key)
+
+    if not is_vehicle_use and has_trip_inputs:
+        raise ValidationError(
+            "Kilometer, Fahrzeugtyp, Strecke und Anlass sind nur für "
+            "'Fahrtkosten (Nutzungseinlage)' zulässig.",
+            code="vehicle_use_fields_require_category",
+        )
+    if not is_commute and has_commute_inputs:
+        raise ValidationError(
+            "Entfernungspauschale-Felder sind nur für "
+            "'Entfernungspauschale (Wohnung–Betriebsstätte)' zulässig.",
+            code="commute_fields_require_category",
+        )
+
+    resolved_trip_distance_km: float | None = None
+    resolved_trip_rate_per_km: float | None = None
+    resolved_trip_vehicle_type: str | None = None
+    resolved_trip_route: str | None = None
+    resolved_trip_purpose: str | None = None
+    resolved_commute_distance_km: int | None = None
+    resolved_commute_days: int | None = None
+    resolved_commute_rate_per_km: float | None = None
+    resolved_commute_mode: str | None = None
+    resolved_commute_route: str | None = None
+
+    if is_vehicle_use:
+        (
+            resolved_amount_eur,
+            resolved_trip_distance_km,
+            resolved_trip_rate_per_km,
+            resolved_trip_vehicle_type,
+            resolved_trip_route,
+            resolved_trip_purpose,
+        ) = resolve_vehicle_use_fields(
+            amount_eur=amount_eur,
+            distance_km=trip_distance_km,
+            rate_per_km=trip_rate_per_km,
+            vehicle_type=trip_vehicle_type,
+            route=trip_route,
+            purpose=trip_purpose,
+        )
+        resolved_vendor = (vendor or "").strip() or (
+            f"Fahrt: {resolved_trip_route}" if resolved_trip_route else USAGE_CONTRIBUTION_CATEGORY
+        )
+    elif is_commute:
+        (
+            resolved_amount_eur,
+            resolved_commute_distance_km,
+            resolved_commute_days,
+            resolved_commute_rate_per_km,
+            resolved_commute_mode,
+            resolved_commute_route,
+        ) = resolve_commute_fields(
+            payment_date=resolved_payment_date,
+            amount_eur=amount_eur,
+            distance_km=commute_distance_km,
+            days=commute_days,
+            mode=commute_mode,
+            route=commute_route,
+            rate_per_km=commute_rate_per_km,
+        )
+        resolved_vendor = (vendor or "").strip() or (
+            f"Entfernungspauschale: {resolved_commute_route}"
+            if resolved_commute_route
+            else COMMUTE_ALLOWANCE_CATEGORY
+        )
+    else:
+        if amount_eur is None:
+            raise ValidationError("Betrag (--amount) ist erforderlich.", code="missing_amount")
+        if not (vendor or "").strip():
+            raise ValidationError("Lieferant (--vendor) ist erforderlich.", code="missing_vendor")
+        resolved_amount_eur = float(amount_eur)
+        resolved_vendor = str(vendor).strip()
+
+    validate_amount_threshold(
+        amount_eur=resolved_amount_eur,
+        threshold=amount_threshold,
+        force=force,
     )
-    resolved_vat_rate, resolved_vat_code = _resolve_expense_vat_classification(
-        rc_type=resolved_rc_type,
-        vat_input=resolved_vat_input,
-        vat_rate=vat_rate,
-        vat_code=vat_code,
-    )
+
+    if is_vehicle_use or is_commute:
+        resolved_account = normalize_account_name(account)
+        _validate_non_cash_allowance_constraints(
+            kind="commute" if is_commute else "vehicle_use",
+            rc_type=resolved_rc_type,
+            vat=vat,
+            vat_input=vat_input,
+            vat_rate=vat_rate,
+            vat_code=vat_code,
+            account=resolved_account,
+            private_accounts=private_accounts or [],
+            private_paid=private_paid,
+            commute_mode=resolved_commute_mode,
+        )
+        resolved_vat_input = 0.0
+        resolved_vat_output = 0.0
+        resolved_vat_rate = None
+        resolved_vat_code = None
+    else:
+        resolved_account = normalize_account_name(account) or normalize_account_name(
+            default_account
+        )
+        resolved_vat_input, resolved_vat_output = _resolve_create_vat(
+            tax_mode=tax_mode,
+            is_rc=resolved_rc_type != "none",
+            amount_eur=resolved_amount_eur,
+            legacy_vat=vat,
+            vat_input=vat_input,
+            vat_output=vat_output,
+            skip_vat_auto=skip_vat_auto,
+        )
+        resolved_vat_rate, resolved_vat_code = _resolve_expense_vat_classification(
+            rc_type=resolved_rc_type,
+            vat_input=resolved_vat_input,
+            vat_rate=vat_rate,
+            vat_code=vat_code,
+        )
 
     resolved_entertainment_tip = None
     resolved_entertainment_vat_status = None
@@ -403,7 +648,7 @@ def create_expense(
         raw_vat_input = vat_input if vat_input is not None else vat
         resolved_vat_input, resolved_entertainment_tip, resolved_entertainment_vat_status = (
             resolve_entertainment_fields(
-                amount_eur=amount_eur,
+                amount_eur=resolved_amount_eur,
                 vat_input=raw_vat_input if raw_vat_input is not None else resolved_vat_input,
                 tip_eur=entertainment_tip_eur,
                 vat_status=entertainment_vat_status,
@@ -419,7 +664,7 @@ def create_expense(
             "Trinkgeld und Vorsteuerstatus sind nur für Bewirtungsaufwendungen zulässig.",
             code="entertainment_fields_require_category",
         )
-    else:
+    elif not (is_vehicle_use or is_commute):
         if (
             vat_rate is not None
             and vat_rate in (7.0, 19.0)
@@ -428,25 +673,26 @@ def create_expense(
         ):
             raw_vat = vat if vat is not None else vat_input
             validate_vat_math(
-                amount_eur=amount_eur,
+                amount_eur=resolved_amount_eur,
                 vat_rate=vat_rate,
                 vat_amount=raw_vat,
             )
 
     record_uuid = str(uuid.uuid4())
-    resolved_account = normalize_account_name(account) or normalize_account_name(default_account)
     is_private_paid, private_classification = classify_expense_private_paid(
         account=resolved_account,
         category_name=resolved_category_name,
         private_accounts=private_accounts or [],
         manual_override=private_paid,
+        category_eur_key=resolved_category_key,
+        commute_mode=resolved_commute_mode,
     )
 
     invoice_number = invoice_number.strip() or None if invoice_number is not None else None
     tx_hash = compute_hash(
         hash_date(resolved_payment_date, resolved_invoice_date),
-        vendor,
-        amount_eur,
+        resolved_vendor,
+        resolved_amount_eur,
         receipt_name or "",
         invoice_number,
     )
@@ -455,8 +701,8 @@ def create_expense(
         table_name="expenses",
         payment_date=resolved_payment_date,
         invoice_date=resolved_invoice_date,
-        party=vendor,
-        amount_eur=amount_eur,
+        party=resolved_vendor,
+        amount_eur=resolved_amount_eur,
         receipt_name=receipt_name,
         invoice_number=invoice_number,
         account=resolved_account,
@@ -495,8 +741,8 @@ def create_expense(
         check_fuzzy_duplicate(
             conn,
             table_name="expenses",
-            name=vendor,
-            amount_eur=amount_eur,
+            name=resolved_vendor,
+            amount_eur=resolved_amount_eur,
             date_val=resolved_payment_date or resolved_invoice_date,
             invoice_number=invoice_number,
             invoice_date=resolved_invoice_date,
@@ -509,8 +755,8 @@ def create_expense(
         check_fuzzy_duplicate(
             conn,
             table_name="expenses",
-            name=vendor,
-            amount_eur=amount_eur,
+            name=resolved_vendor,
+            amount_eur=resolved_amount_eur,
             date_val=resolved_payment_date or resolved_invoice_date,
             invoice_number=invoice_number.strip() or None if invoice_number else None,
             invoice_date=resolved_invoice_date,
@@ -541,23 +787,34 @@ def create_expense(
             suffix_idx += 1
             tx_hash = f"{base_hash}#{suffix_idx}"
 
+    if is_commute and resolved_payment_date:
+        _check_commute_other_cap_warning(
+            conn,
+            payment_date=resolved_payment_date,
+            amount_eur=resolved_amount_eur,
+            commute_mode=resolved_commute_mode,
+            warnings_out=warnings_out,
+        )
+
     cursor = conn.execute(
         """INSERT INTO expenses
            (uuid, receipt_name, payment_date, invoice_date, invoice_number, vendor, category_id,
             amount_eur, account, ledger_account, foreign_amount, notes, rc_type,
             vat_input, vat_output, vat_rate, vat_code,
             entertainment_tip_eur, entertainment_vat_status,
+            trip_distance_km, trip_rate_per_km, trip_vehicle_type, trip_route, trip_purpose,
+            commute_distance_km, commute_days, commute_rate_per_km, commute_mode, commute_route,
             is_private_paid, private_classification, hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             record_uuid,
             receipt_name,
             resolved_payment_date,
             resolved_invoice_date,
             invoice_number,
-            vendor,
+            resolved_vendor,
             category_id,
-            amount_eur,
+            resolved_amount_eur,
             resolved_account,
             resolved_ledger_account_key,
             foreign_amount,
@@ -569,6 +826,16 @@ def create_expense(
             resolved_vat_code,
             resolved_entertainment_tip,
             resolved_entertainment_vat_status,
+            resolved_trip_distance_km,
+            resolved_trip_rate_per_km,
+            resolved_trip_vehicle_type,
+            resolved_trip_route,
+            resolved_trip_purpose,
+            resolved_commute_distance_km,
+            resolved_commute_days,
+            resolved_commute_rate_per_km,
+            resolved_commute_mode,
+            resolved_commute_route,
             1 if is_private_paid else 0,
             private_classification,
             tx_hash,
@@ -594,8 +861,8 @@ def create_expense(
         uuid=record_uuid,
         payment_date=resolved_payment_date,
         invoice_date=resolved_invoice_date,
-        vendor=vendor,
-        amount_eur=amount_eur,
+        vendor=resolved_vendor,
+        amount_eur=resolved_amount_eur,
         category_id=category_id,
         category_name=resolved_category_name,
         category_eur_key=resolved_category_key,
@@ -612,6 +879,16 @@ def create_expense(
         vat_code=resolved_vat_code,
         entertainment_tip_eur=resolved_entertainment_tip,
         entertainment_vat_status=resolved_entertainment_vat_status,
+        trip_distance_km=resolved_trip_distance_km,
+        trip_rate_per_km=resolved_trip_rate_per_km,
+        trip_vehicle_type=resolved_trip_vehicle_type,
+        trip_route=resolved_trip_route,
+        trip_purpose=resolved_trip_purpose,
+        commute_distance_km=resolved_commute_distance_km,
+        commute_days=resolved_commute_days,
+        commute_rate_per_km=resolved_commute_rate_per_km,
+        commute_mode=resolved_commute_mode,
+        commute_route=resolved_commute_route,
         is_private_paid=is_private_paid,
         private_classification=private_classification,
         hash=tx_hash,
@@ -637,6 +914,10 @@ def list_expenses(
                e.foreign_amount, e.notes, e.rc_type, e.vat_input, e.vat_output,
                e.vat_rate, e.vat_code,
                e.entertainment_tip_eur, e.entertainment_vat_status,
+               e.trip_distance_km, e.trip_rate_per_km, e.trip_vehicle_type,
+               e.trip_route, e.trip_purpose,
+               e.commute_distance_km, e.commute_days, e.commute_rate_per_km,
+               e.commute_mode, e.commute_route,
                e.is_private_paid, e.private_classification, e.hash,
                e.deleted_at
         FROM expenses e
@@ -687,6 +968,10 @@ def get_expense_detail(
                   e.foreign_amount, e.notes, e.rc_type, e.vat_input, e.vat_output,
                   e.vat_rate, e.vat_code,
                   e.entertainment_tip_eur, e.entertainment_vat_status,
+                  e.trip_distance_km, e.trip_rate_per_km, e.trip_vehicle_type,
+                  e.trip_route, e.trip_purpose,
+                  e.commute_distance_km, e.commute_days, e.commute_rate_per_km,
+                  e.commute_mode, e.commute_route,
                   e.is_private_paid, e.private_classification, e.hash,
                   e.deleted_at
            FROM expenses e
@@ -730,6 +1015,18 @@ def update_expense(
     vat_code: str | None = None,
     entertainment_tip_eur: float | None = None,
     entertainment_vat_status: str | None = None,
+    trip_distance_km: float | None = None,
+    trip_rate_per_km: float | None = None,
+    trip_vehicle_type: str | None = None,
+    trip_route: str | None = None,
+    trip_purpose: str | None = None,
+    commute_distance_km: int | float | None = None,
+    commute_days: int | float | None = None,
+    commute_rate_per_km: float | None = None,
+    commute_mode: str | None = None,
+    commute_route: str | None = None,
+    distance_km: float | None = None,
+    route: str | None = None,
     rc_type: str | None = None,
     private_paid: bool | None = None,
     private_accounts: list[str] | None = None,
@@ -738,6 +1035,7 @@ def update_expense(
     force: bool = False,
     allow_duplicate: bool = False,
     amount_threshold: float = DEFAULT_AMOUNT_THRESHOLD,
+    warnings_out: list[str] | None = None,
     auto_commit: bool = True,
 ) -> Expense:
     reasoning, assumptions = validate_decision(reasoning, assumptions)
@@ -775,6 +1073,18 @@ def update_expense(
             rc_type,
             entertainment_tip_eur,
             entertainment_vat_status,
+            trip_distance_km,
+            trip_rate_per_km,
+            trip_vehicle_type,
+            trip_route,
+            trip_purpose,
+            commute_distance_km,
+            commute_days,
+            commute_rate_per_km,
+            commute_mode,
+            commute_route,
+            distance_km,
+            route,
             private_paid,
         )
     ):
@@ -965,19 +1275,216 @@ def update_expense(
             category_name=resolved_category_name,
             private_accounts=private_accounts or [],
             manual_override=True,
+            category_eur_key=resolved_category_key,
+            commute_mode=commute_mode
+            if commute_mode is not None
+            else get_optional(row, "commute_mode"),
         )
     elif private_paid is False:
         new_is_private_paid = False
         new_private_classification = "none"
-    elif account is not None or category_name is not None:
+    elif any(val is not None for val in (account, category_name, ledger_account_key, commute_mode)):
         new_is_private_paid, new_private_classification = classify_expense_private_paid(
             account=new_account,
             category_name=resolved_category_name,
             private_accounts=private_accounts or [],
+            category_eur_key=resolved_category_key,
+            commute_mode=commute_mode
+            if commute_mode is not None
+            else get_optional(row, "commute_mode"),
         )
     else:
         new_is_private_paid = bool(row["is_private_paid"])
         new_private_classification = row["private_classification"]
+
+    has_trip_updates = any(
+        val is not None
+        for val in (trip_distance_km, trip_rate_per_km, trip_vehicle_type, trip_route, trip_purpose)
+    )
+    has_commute_updates = any(
+        val is not None
+        for val in (
+            commute_distance_km,
+            commute_days,
+            commute_rate_per_km,
+            commute_mode,
+            commute_route,
+        )
+    )
+
+    is_vehicle_use = is_vehicle_use_category(resolved_category_key)
+    is_commute = is_commute_category(resolved_category_key)
+
+    if distance_km is not None:
+        if is_vehicle_use and trip_distance_km is None:
+            trip_distance_km = distance_km
+            has_trip_updates = True
+        elif is_commute and commute_distance_km is None:
+            commute_distance_km = distance_km
+            has_commute_updates = True
+        elif not is_vehicle_use and not is_commute:
+            raise ValidationError(
+                "Kilometer (--km) sind nur für 'Fahrtkosten (Nutzungseinlage)' oder "
+                "'Entfernungspauschale (Wohnung–Betriebsstätte)' zulässig.",
+                code="vehicle_use_fields_require_category",
+            )
+
+    if route is not None:
+        if is_vehicle_use and trip_route is None:
+            trip_route = route
+            has_trip_updates = True
+        elif is_commute and commute_route is None:
+            commute_route = route
+            has_commute_updates = True
+        elif not is_vehicle_use and not is_commute:
+            raise ValidationError(
+                "Strecke (--route) ist nur für 'Fahrtkosten (Nutzungseinlage)' oder "
+                "'Entfernungspauschale (Wohnung–Betriebsstätte)' zulässig.",
+                code="vehicle_use_fields_require_category",
+            )
+
+    if not is_vehicle_use and has_trip_updates:
+        raise ValidationError(
+            "Kilometer, Fahrzeugtyp, Strecke und Anlass sind nur für "
+            "'Fahrtkosten (Nutzungseinlage)' zulässig.",
+            code="vehicle_use_fields_require_category",
+        )
+    if not is_commute and has_commute_updates:
+        raise ValidationError(
+            "Entfernungspauschale-Felder sind nur für "
+            "'Entfernungspauschale (Wohnung–Betriebsstätte)' zulässig.",
+            code="commute_fields_require_category",
+        )
+
+    new_trip_distance_km: float | None = None
+    new_trip_rate_per_km: float | None = None
+    new_trip_vehicle_type: str | None = None
+    new_trip_route: str | None = None
+    new_trip_purpose: str | None = None
+    new_commute_distance_km: int | None = None
+    new_commute_days: int | None = None
+    new_commute_rate_per_km: float | None = None
+    new_commute_mode: str | None = None
+    new_commute_route: str | None = None
+
+    if is_vehicle_use:
+        merged_km = (
+            trip_distance_km
+            if trip_distance_km is not None
+            else get_optional(row, "trip_distance_km")
+        )
+        merged_type = (
+            trip_vehicle_type
+            if trip_vehicle_type is not None
+            else get_optional(row, "trip_vehicle_type")
+        )
+        if trip_rate_per_km is not None:
+            merged_rate: float | None = trip_rate_per_km
+        elif trip_vehicle_type is not None and trip_vehicle_type in ("car", "motorcycle"):
+            merged_rate = None
+        else:
+            merged_rate = get_optional(row, "trip_rate_per_km")
+        merged_route = trip_route if trip_route is not None else get_optional(row, "trip_route")
+        merged_purpose = (
+            trip_purpose if trip_purpose is not None else get_optional(row, "trip_purpose")
+        )
+        trip_calc_changed = any(
+            val is not None for val in (trip_distance_km, trip_rate_per_km, trip_vehicle_type)
+        )
+        trip_amount_input = None if (amount_eur is None and trip_calc_changed) else new_amount
+        (
+            new_amount,
+            new_trip_distance_km,
+            new_trip_rate_per_km,
+            new_trip_vehicle_type,
+            new_trip_route,
+            new_trip_purpose,
+        ) = resolve_vehicle_use_fields(
+            amount_eur=trip_amount_input,
+            distance_km=merged_km,
+            rate_per_km=merged_rate,
+            vehicle_type=merged_type,
+            route=merged_route,
+            purpose=merged_purpose,
+        )
+    elif is_commute:
+        merged_ckm = (
+            commute_distance_km
+            if commute_distance_km is not None
+            else get_optional(row, "commute_distance_km")
+        )
+        merged_days = (
+            commute_days if commute_days is not None else get_optional(row, "commute_days")
+        )
+        merged_mode = (
+            commute_mode if commute_mode is not None else get_optional(row, "commute_mode")
+        )
+        merged_croute = (
+            commute_route if commute_route is not None else get_optional(row, "commute_route")
+        )
+        commute_calc_changed = any(
+            val is not None
+            for val in (commute_distance_km, commute_days, commute_mode, payment_date, date)
+        )
+        commute_amount_input = None if (amount_eur is None and commute_calc_changed) else new_amount
+        (
+            new_amount,
+            new_commute_distance_km,
+            new_commute_days,
+            new_commute_rate_per_km,
+            new_commute_mode,
+            new_commute_route,
+        ) = resolve_commute_fields(
+            payment_date=new_payment_date,
+            amount_eur=commute_amount_input,
+            distance_km=merged_ckm,
+            days=merged_days,
+            mode=merged_mode,
+            route=merged_croute,
+            rate_per_km=commute_rate_per_km,
+        )
+        if private_paid is None:
+            new_is_private_paid, new_private_classification = classify_expense_private_paid(
+                account=new_account,
+                category_name=resolved_category_name,
+                private_accounts=private_accounts or [],
+                category_eur_key=resolved_category_key,
+                commute_mode=new_commute_mode,
+            )
+
+    if is_vehicle_use or is_commute:
+        validate_amount_threshold(
+            amount_eur=new_amount,
+            threshold=amount_threshold,
+            force=force,
+        )
+        _validate_non_cash_allowance_constraints(
+            kind="commute" if is_commute else "vehicle_use",
+            rc_type=new_rc_type,
+            vat=vat,
+            vat_input=None,
+            vat_rate=vat_rate,
+            vat_code=vat_code,
+            account=new_account,
+            private_accounts=private_accounts or [],
+            private_paid=private_paid,
+            commute_mode=new_commute_mode,
+            reject_no_private_paid=True,
+        )
+        new_vat_input = 0.0
+        new_vat_output = 0.0
+        new_vat_rate = None
+        new_vat_code = None
+
+    if is_commute and new_payment_date:
+        _check_commute_other_cap_warning(
+            conn,
+            payment_date=new_payment_date,
+            amount_eur=new_amount,
+            commute_mode=new_commute_mode,
+            warnings_out=warnings_out,
+            exclude_id=record_id,
+        )
 
     is_entertainment = is_entertainment_category(resolved_category_key)
     new_entertainment_tip = (
@@ -1022,7 +1529,7 @@ def update_expense(
             "Trinkgeld und Vorsteuerstatus sind nur für Bewirtungsaufwendungen zulässig.",
             code="entertainment_fields_require_category",
         )
-    else:
+    elif not (is_vehicle_use or is_commute):
         new_entertainment_tip = None
         new_entertainment_status = None
         if (
@@ -1036,18 +1543,24 @@ def update_expense(
                 vat_rate=vat_rate,
                 vat_amount=vat,
             )
+    else:
+        new_entertainment_tip = None
+        new_entertainment_status = None
 
-    identity_fields_changed = any(
-        x is not None
-        for x in (
-            vendor,
-            amount_eur,
-            payment_date,
-            invoice_date,
-            invoice_number,
-            receipt_name,
-            account,
+    identity_fields_changed = (
+        any(
+            x is not None
+            for x in (
+                vendor,
+                amount_eur,
+                payment_date,
+                invoice_date,
+                invoice_number,
+                receipt_name,
+                account,
+            )
         )
+        or new_amount != row["amount_eur"]
     )
     if identity_fields_changed:
         exact_matches = find_all_exact_duplicates(
@@ -1139,6 +1652,10 @@ def update_expense(
            account = ?, ledger_account = ?, foreign_amount = ?, notes = ?, rc_type = ?,
            vat_input = ?, vat_output = ?, vat_rate = ?, vat_code = ?,
            entertainment_tip_eur = ?, entertainment_vat_status = ?,
+           trip_distance_km = ?, trip_rate_per_km = ?, trip_vehicle_type = ?,
+           trip_route = ?, trip_purpose = ?,
+           commute_distance_km = ?, commute_days = ?, commute_rate_per_km = ?,
+           commute_mode = ?, commute_route = ?,
            is_private_paid = ?, private_classification = ?, hash = ?
            WHERE id = ?""",
         (
@@ -1160,6 +1677,16 @@ def update_expense(
             new_vat_code,
             new_entertainment_tip,
             new_entertainment_status,
+            new_trip_distance_km,
+            new_trip_rate_per_km,
+            new_trip_vehicle_type,
+            new_trip_route,
+            new_trip_purpose,
+            new_commute_distance_km,
+            new_commute_days,
+            new_commute_rate_per_km,
+            new_commute_mode,
+            new_commute_route,
             1 if new_is_private_paid else 0,
             new_private_classification,
             new_hash,
@@ -1205,6 +1732,16 @@ def update_expense(
         vat_code=new_vat_code,
         entertainment_tip_eur=new_entertainment_tip,
         entertainment_vat_status=new_entertainment_status,
+        trip_distance_km=new_trip_distance_km,
+        trip_rate_per_km=new_trip_rate_per_km,
+        trip_vehicle_type=new_trip_vehicle_type,
+        trip_route=new_trip_route,
+        trip_purpose=new_trip_purpose,
+        commute_distance_km=new_commute_distance_km,
+        commute_days=new_commute_days,
+        commute_rate_per_km=new_commute_rate_per_km,
+        commute_mode=new_commute_mode,
+        commute_route=new_commute_route,
         is_private_paid=new_is_private_paid,
         private_classification=new_private_classification,
         hash=new_hash,

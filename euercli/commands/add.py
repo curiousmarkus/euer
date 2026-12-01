@@ -13,16 +13,14 @@ from ..config import (
 from ..db import get_db_connection
 from ..importers import get_tax_config
 from ..services.categories import get_category_list, get_ledger_accounts_for_category
-from ..services.entertainment import calculate_entertainment_breakdown
 from ..services.errors import ValidationError
-from ..services.eur import is_entertainment_category
 from ..services.expenses import create_expense
 from ..services.income import create_income
 from ..services.internal_transfers import create_internal_transfer
 from ..services.private_transfers import create_private_transfer
 from ..services.validation import validate_date_plausibility
 from ..utils import format_amount, normalize_cli_rc_type
-from .helpers import warn_unusual_date_order
+from .helpers import print_expense_details, warn_unusual_date_order
 
 
 def _print_category_error_with_ledger_hint(conn, booking_type: str, ledger_accounts) -> None:
@@ -70,11 +68,22 @@ def cmd_add_expense(args):
             file=sys.stderr,
         )
 
-    if not args.category and not args.ledger_account and ledger_accounts:
+    has_trip_flags = any(
+        getattr(args, attr, None) is not None
+        for attr in (
+            "trip_distance_km",
+            "trip_rate_per_km",
+            "trip_vehicle_type",
+            "trip_route",
+            "trip_purpose",
+        )
+    )
+    if not args.category and not args.ledger_account and ledger_accounts and not has_trip_flags:
         _print_category_error_with_ledger_hint(conn, "expense", ledger_accounts)
         conn.close()
         sys.exit(1)
 
+    warnings: list[str] = []
     try:
         expense = create_expense(
             conn,
@@ -98,6 +107,11 @@ def cmd_add_expense(args):
             vat_rate=getattr(args, "vat_rate", None),
             entertainment_tip_eur=args.entertainment_tip_eur,
             entertainment_vat_status=args.entertainment_vat_status,
+            trip_distance_km=getattr(args, "trip_distance_km", None),
+            trip_rate_per_km=getattr(args, "trip_rate_per_km", None),
+            trip_vehicle_type=getattr(args, "trip_vehicle_type", None),
+            trip_route=getattr(args, "trip_route", None),
+            trip_purpose=getattr(args, "trip_purpose", None),
             private_paid=bool(args.private_paid),
             private_accounts=private_accounts,
             tax_mode=tax_mode,
@@ -105,6 +119,7 @@ def cmd_add_expense(args):
             force=getattr(args, "force", False),
             allow_duplicate=getattr(args, "allow_duplicate", False),
             amount_threshold=get_amount_threshold(config),
+            warnings_out=warnings,
         )
     except ValidationError as exc:
         if exc.code == "category_not_found" and args.category:
@@ -127,6 +142,8 @@ def cmd_add_expense(args):
         sys.exit(1)
 
     conn.close()
+    for warning in warnings:
+        print(f"Warnung: {warning}", file=sys.stderr)
     warn_unusual_date_order(expense.payment_date, expense.invoice_date)
     for w in validate_date_plausibility(
         payment_date=expense.payment_date,
@@ -150,26 +167,7 @@ def cmd_add_expense(args):
         f"Ausgabe #{expense.id} hinzugefügt: {expense.vendor} {format_amount(expense.amount_eur)} EUR{vat_info}"
     )
 
-    if is_entertainment_category(expense.category_eur_key):
-        breakdown = calculate_entertainment_breakdown(
-            amount_eur=expense.amount_eur,
-            vat_input=expense.vat_input,
-            vat_status=expense.entertainment_vat_status,
-        )
-        if breakdown.deductible_eur is None:
-            print(
-                "  Bewirtung: Vorsteuerbehandlung prüfen; ohne belegten Betrag "
-                "wird keine 70/30-Aufteilung berechnet."
-            )
-        else:
-            state = " (vorläufig, Belegprüfung offen)" if breakdown.provisional else ""
-            print(
-                f"  Bewirtung: Zahlbetrag {breakdown.paid_eur:.2f} EUR, "
-                f"Vorsteuer {breakdown.vat_input_eur:.2f} EUR, "
-                f"Kostenbasis {breakdown.cost_basis_eur:.2f} EUR, "
-                f"abziehbar {breakdown.deductible_eur:.2f} EUR, "
-                f"nicht abziehbar {breakdown.non_deductible_eur:.2f} EUR{state}"
-            )
+    print_expense_details(expense)
 
     warn_missing_receipt(
         expense.receipt_name,
@@ -362,4 +360,75 @@ def cmd_add_transfer(args):
     print(
         f"Transfer #{transfer.id} hinzugefügt ({transfer.status}): "
         f"{transfer.source_account} -> {transfer.target_account} {format_amount(transfer.amount_eur)} EUR"
+    )
+
+
+def cmd_add_commute(args):
+    """Fügt eine Entfernungspauschale (Wohnung – erste Betriebsstätte) hinzu."""
+    db_path = Path(args.db)
+    conn = get_db_connection(db_path)
+    config = load_config()
+    audit_user = get_audit_user(config)
+    tax_mode = get_tax_config(config)
+    try:
+        private_accounts = get_private_accounts(config)
+    except ValidationError as exc:
+        print(f"Fehler: {exc.message}", file=sys.stderr)
+        conn.close()
+        sys.exit(1)
+
+    warnings: list[str] = []
+    try:
+        expense = create_expense(
+            conn,
+            payment_date=args.payment_date,
+            vendor=args.vendor,
+            category_name="Entfernungspauschale (Wohnung–Betriebsstätte)",
+            commute_distance_km=args.commute_distance_km,
+            commute_days=args.commute_days,
+            commute_mode=args.commute_mode,
+            commute_route=args.commute_route,
+            receipt_name=args.receipt,
+            notes=args.notes,
+            reasoning=args.reasoning,
+            assumptions=args.assumptions,
+            private_accounts=private_accounts,
+            tax_mode=tax_mode,
+            audit_user=audit_user,
+            force=getattr(args, "force", False),
+            allow_duplicate=getattr(args, "allow_duplicate", False),
+            amount_threshold=get_amount_threshold(config),
+            warnings_out=warnings,
+        )
+    except ValidationError as exc:
+        if exc.code == "duplicate":
+            existing_id = exc.details.get("existing_id")
+            print(
+                f"Warnung: Duplikat erkannt (ID {existing_id}), überspringe.",
+                file=sys.stderr,
+            )
+            conn.close()
+            return
+        print(f"Fehler: {exc.message}", file=sys.stderr)
+        conn.close()
+        sys.exit(1)
+
+    conn.close()
+    for warning in warnings:
+        print(f"Warnung: {warning}", file=sys.stderr)
+    for w in validate_date_plausibility(
+        payment_date=expense.payment_date,
+        invoice_date=expense.invoice_date,
+    ):
+        print(f"Warnung: {w}", file=sys.stderr)
+
+    print(
+        f"Ausgabe #{expense.id} hinzugefügt: {expense.vendor} {format_amount(expense.amount_eur)} EUR"
+    )
+    print_expense_details(expense)
+    warn_missing_receipt(
+        expense.receipt_name,
+        expense.payment_date,
+        "expenses",
+        config,
     )

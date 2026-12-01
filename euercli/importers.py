@@ -222,6 +222,41 @@ def normalize_import_row(row: dict) -> dict:
         "entertainment_vat_status",
         "Bewirtung Vorsteuerstatus",
     )
+    trip_distance_raw = get_row_value(row, "trip_distance_km", "Kilometer")
+    trip_rate_raw = get_row_value(row, "trip_rate_per_km", "trip_rate", "Kilometersatz")
+    trip_vehicle_type_raw = get_row_value(row, "trip_vehicle_type", "vehicle_type", "Fahrzeugtyp")
+    trip_route_raw = get_row_value(row, "trip_route", "Strecke")
+    trip_purpose_raw = get_row_value(row, "trip_purpose", "purpose", "Anlass")
+
+    commute_distance_raw = get_row_value(
+        row, "commute_distance_km", "Entfernung (km)", "Entfernung"
+    )
+    commute_days_raw = get_row_value(row, "commute_days", "days", "Arbeitstage")
+    commute_rate_raw = get_row_value(
+        row, "commute_rate_per_km", "commute_rate", "Entfernungspauschale Satz"
+    )
+    commute_mode_raw = get_row_value(row, "commute_mode", "mode", "Fortbewegungsart")
+    commute_route_raw = get_row_value(row, "commute_route", "Pendelstrecke")
+
+    # Generisches Alias `km` / `route`: je nach vorhandenen Spalten zuordnen
+    generic_km_raw = get_row_value(row, "km")
+    generic_route_raw = get_row_value(row, "route")
+    is_commute_hint = (
+        commute_days_raw is not None
+        or commute_mode_raw is not None
+        or commute_distance_raw is not None
+        or (isinstance(category_value, str) and "entfernungspauschale" in category_value.lower())
+    )
+    if generic_km_raw is not None:
+        if is_commute_hint and commute_distance_raw is None:
+            commute_distance_raw = generic_km_raw
+        elif not is_commute_hint and trip_distance_raw is None:
+            trip_distance_raw = generic_km_raw
+    if generic_route_raw is not None:
+        if is_commute_hint and commute_route_raw is None:
+            commute_route_raw = generic_route_raw
+        elif not is_commute_hint and trip_route_raw is None:
+            trip_route_raw = generic_route_raw
 
     alias_conflicts = _collect_alias_conflicts(
         row,
@@ -305,6 +340,31 @@ def normalize_import_row(row: dict) -> dict:
             str(entertainment_vat_status_raw).strip() or None
             if entertainment_vat_status_raw is not None
             else None
+        ),
+        "trip_distance_km": parse_amount(trip_distance_raw),
+        "trip_distance_raw": trip_distance_raw,
+        "trip_rate_per_km": parse_amount(trip_rate_raw),
+        "trip_rate_raw": trip_rate_raw,
+        "trip_vehicle_type": (
+            str(trip_vehicle_type_raw).strip().lower() or None
+            if trip_vehicle_type_raw is not None
+            else None
+        ),
+        "trip_route": str(trip_route_raw).strip() or None if trip_route_raw is not None else None,
+        "trip_purpose": (
+            str(trip_purpose_raw).strip() or None if trip_purpose_raw is not None else None
+        ),
+        "commute_distance_km": parse_amount(commute_distance_raw),
+        "commute_distance_raw": commute_distance_raw,
+        "commute_days": parse_amount(commute_days_raw),
+        "commute_days_raw": commute_days_raw,
+        "commute_rate_per_km": parse_amount(commute_rate_raw),
+        "commute_rate_raw": commute_rate_raw,
+        "commute_mode": (
+            str(commute_mode_raw).strip().lower() or None if commute_mode_raw is not None else None
+        ),
+        "commute_route": (
+            str(commute_route_raw).strip() or None if commute_route_raw is not None else None
         ),
         "vat_output": parse_amount(get_row_value(row, "vat_output", "Umsatzsteuer")),
         "vat_rate": parse_vat_rate(vat_rate_raw),

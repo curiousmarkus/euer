@@ -115,7 +115,13 @@ Belege und dokumentiere bei der Ergänzung, was du heute nachvollziehen kannst.
    Mandanten-Dossiers vor. Ändere persönliche Agentendateien nicht stillschweigend.
 
 Für privat bezahlte Ausgaben, Ausgleichszahlungen, Bewirtung, Prepaid,
-Cashback und andere Sonderfälle lies vor der Buchung die jeweilige Fachregel.
+Cashback, Fahrtkosten mit dem Privatfahrzeug (`Fahrtkosten (Nutzungseinlage)`)
+sowie die Entfernungspauschale (`euer add commute`) lies vor der Buchung die
+jeweilige Fachregel in [Fachregeln](references/domain_rules.md).
+Wichtig: Fahrten zwischen Wohnung und erster Betriebsstätte gehören
+ausschließlich in `euer add commute` (`Entfernungspauschale (Wohnung–Betriebsstätte)`)
+und dürfen **nicht** über `add expense --vehicle-type custom` ersatzweise in
+`Fahrtkosten (Nutzungseinlage)` gebucht werden.
 
 ### Exporte prüfen und weitergeben
 

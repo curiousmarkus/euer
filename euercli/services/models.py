@@ -46,6 +46,16 @@ class Expense:
     vat_code: str | None = None
     entertainment_tip_eur: float | None = None
     entertainment_vat_status: str | None = None
+    trip_distance_km: float | None = None
+    trip_rate_per_km: float | None = None
+    trip_vehicle_type: str | None = None
+    trip_route: str | None = None
+    trip_purpose: str | None = None
+    commute_distance_km: int | None = None
+    commute_days: int | None = None
+    commute_rate_per_km: float | None = None
+    commute_mode: str | None = None
+    commute_route: str | None = None
     is_private_paid: bool = False
     private_classification: str = "none"
     hash: str | None = None

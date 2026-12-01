@@ -455,6 +455,12 @@ Offene Change Requests werden innerhalb der jeweiligen Spec dokumentiert.
 | 028 | Integritätsschutz für SQLite und Audit-Hash-Kette | Offen |
 | 029 | Zahlungskonten für Einnahmen und konsistente Kontovorgaben (gemeinsam mit DATEV Spec 001) | Implementiert |
 | 030 | [Kontobewegungen, Privatkonten und Kontenabgleich](specs/030-interne-transfers-und-kontenabgleich.md) (für den nächsten Release mit 023 und DATEV Spec 002 eingeplant) | Implementiert |
+| 031 | [Fahrtkosten mit Privatfahrzeug (Nutzungseinlage)](specs/031-fahrtkosten-nutzungseinlage.md) | Implementiert |
+| 032 | [Entfernungspauschale (Wohnung – erste Betriebsstätte)](specs/032-entfernungspauschale.md) | Implementiert |
+
+#### Weitere Backlog-Ideen (noch ohne eigene Spec)
+
+- **Sammelbuchungen für Fahrtkosten:** Optionale periodische Zusammenfassung (z. B. Monats-Fahrtenliste mit angehängtem PDF-Eigenbeleg), falls Einzelfahrten über den Agenten in manchen Workflows zu kleinteilig werden. Bewusst ausgeklammert aus Spec 031.
 
 ### Agenten-Dateien und Mandantendaten
 

@@ -111,7 +111,7 @@ das Schema normalisieren und den Lauf zuerst mit `--dry-run` prüfen.
 
 Fügt Transaktion hinzu
 
-**Syntax:** `euer add [-h] {expense,income,private-deposit,private-withdrawal} ...`
+**Syntax:** `euer add [-h] {expense,income,private-deposit,private-withdrawal,transfer,commute} ...`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
@@ -128,10 +128,14 @@ Ausgabe hinzufügen
 **Syntax:** `euer add expense [-h] [--payment-date PAYMENT_DATE]
                      [--invoice-date INVOICE_DATE] --vendor VENDOR
                      [--category CATEGORY] [--ledger-account LEDGER_ACCOUNT]
-                     --amount AMOUNT [--account ACCOUNT] [--foreign FOREIGN]
-                     [--receipt RECEIPT] [--invoice-number INVOICE_NUMBER]
-                     [--notes NOTES] [--vat VAT]
-                     [--vat-rate {0.0,7.0,19.0}] [--tip ENTERTAINMENT_TIP_EUR]
+                     [--amount AMOUNT] [--km DISTANCE_KM]
+                     [--vehicle-type {car,motorcycle,custom}]
+                     [--trip-rate RATE_PER_KM] [--route ROUTE]
+                     [--purpose PURPOSE] [--account ACCOUNT]
+                     [--foreign FOREIGN] [--receipt RECEIPT]
+                     [--invoice-number INVOICE_NUMBER] [--notes NOTES]
+                     [--vat VAT] [--vat-rate {0.0,7.0,19.0}]
+                     [--tip ENTERTAINMENT_TIP_EUR]
                      [--entertainment-vat-status {deductible,no_deduction,needs_review}]
                      [--private-paid] [--rc {eu,third-country}] [--force]
                      [--allow-duplicate]
@@ -146,10 +150,15 @@ Ausgabe hinzufügen
 | `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
 | `--payment-date`, `--date` | Wertstellungsdatum (YYYY-MM-DD) |
 | `--invoice-date` | Rechnungsdatum (YYYY-MM-DD) |
-| `--vendor` | Lieferant/Zweck |
-| `--category` | Kategorie |
+| `--vendor` | Lieferant/Zweck (bei `Fahrtkosten (Nutzungseinlage)` optional, wird aus Zweck abgeleitet) |
+| `--category` | Kategorie (bei `--km`/`--route`/`--purpose` automatisch `Fahrtkosten (Nutzungseinlage)`) |
 | `--ledger-account` | Buchungskonto aus dem Kontenrahmen (setzt Kategorie automatisch) |
-| `--amount` | Betrag in EUR |
+| `--amount` | Betrag in EUR (bei Angabe von `--km` und Satz optional, sonst berechnet) |
+| `--km` | Gefahrene Kilometer der betrieblichen Einzelfahrt (Nutzungseinlage) |
+| `--vehicle-type` | Fahrzeugtyp für Nutzungseinlage: `car` (0,30), `motorcycle` (0,20), `custom` |
+| `--trip-rate` | Kilometer-Satz für `--vehicle-type custom` in EUR/km |
+| `--route` | Streckenbeschreibung der Einzelfahrt (Eigenbeleg Nutzungseinlage) |
+| `--purpose` | Betrieblicher Anlass der Einzelfahrt (Eigenbeleg Nutzungseinlage) |
 | `--account` | Bankkonto |
 | `--foreign` | Fremdwährungsbetrag |
 | `--receipt` | Belegname |
@@ -281,6 +290,36 @@ Internen Transfer zwischen Betriebskonten hinzufügen
 | `--notes` | Bemerkung |
 
 **Beispiel:** `euer add transfer --from stripe --to giro --amount 464.00 --date 2026-02-01 --target-date 2026-02-02 --reference po_123`
+
+### euer add commute
+
+Entfernungspauschale (Wohnung – erste Betriebsstätte) erfassen (aktuell ab 2026 mit 0,38 EUR/km)
+
+**Syntax:** `euer add commute [-h] [--payment-date PAYMENT_DATE] --km DISTANCE_KM
+                       --days DAYS --mode {private-car,other} --route ROUTE
+                       [--vendor VENDOR] [--notes NOTES] [--receipt RECEIPT]
+                       [--force] [--allow-duplicate]
+                       [--reasoning TEXT] [--assumption TEXT]`
+
+**Voraussetzung:** Passende Skill-Bestätigung, eine vorhandene Datenbank und Zahlungsdatum im unterstützten Zeitraum (`2026`).
+**Ausgabe:** Deutschsprachige Bestätigung mit Berechnungsnachweis; Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
+| `--payment-date`, `--date` | Wertstellungs-/Zeitraumdatum (YYYY-MM-DD, Pflicht) |
+| `--km` | Einfache Entfernung in vollen Kilometern (`int > 0`) |
+| `--days` | Arbeitstage im Zeitraum (`int > 0`) |
+| `--mode` | Verkehrsmittel (`private-car`: Privat-PKW, ungedeckelt, Nutzungseinlage; `other`: ÖPNV/Bahn/Rad, Jahresdeckel 4.500 EUR in `summary`) |
+| `--route` | Kurze Streckennotiz (z. B. `"Wohnung – Büro Innenstadt"`) |
+| `--vendor` | Optionaler Buchungstext (Standard: `Entfernungspauschale: <route>`) |
+| `--notes` | Optionale Bemerkung |
+| `--receipt` | Optionaler Belegname |
+| `--force` | Erzwingt Buchung trotz Schwellenwert-Überschreitung (> 5.000 EUR) |
+| `--allow-duplicate` | Erlaubt mögliches Duplikat trotz Ähnlichkeit |
+
+**Beispiel:** `euer add commute --date 2026-11-30 --km 18 --days 19 --mode private-car --route "Wohnung – Büro Innenstadt" --reasoning "19 Arbeitstage im November 2026 mit Privat-PKW"`
 
 ### euer list
 
@@ -446,7 +485,7 @@ Interne Kontotransfers anzeigen
 
 Aktualisiert Transaktion
 
-**Syntax:** `euer update [-h] {expense,income,private-transfer,transfer} ...`
+**Syntax:** `euer update [-h] {expense,income,private-transfer,transfer,commute} ...`
 
 **Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
 **Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
@@ -464,6 +503,11 @@ Ausgabe aktualisieren
                         [--invoice-date INVOICE_DATE] [--vendor VENDOR]
                         [--category CATEGORY]
                         [--ledger-account LEDGER_ACCOUNT] [--amount AMOUNT]
+                        [--km DISTANCE_KM]
+                        [--vehicle-type {car,motorcycle,custom}]
+                        [--trip-rate RATE_PER_KM] [--route ROUTE]
+                        [--purpose PURPOSE] [--days DAYS]
+                        [--mode {private-car,other}]
                         [--account ACCOUNT] [--foreign FOREIGN]
                         [--receipt RECEIPT] [--invoice-number INVOICE_NUMBER]
                         [--notes NOTES] [--vat VAT]
@@ -491,6 +535,13 @@ Ausgabe aktualisieren
 | `--category` | Neue Kategorie |
 | `--ledger-account` | Neues Buchungskonto aus dem Kontenrahmen |
 | `--amount` | Neuer Betrag |
+| `--km` | Neue Kilometerzahl (Nutzungseinlage bzw. Entfernungspauschale) |
+| `--vehicle-type` | Neuer Fahrzeugtyp (`car`, `motorcycle`, `custom`) |
+| `--trip-rate` | Neuer Kilometer-Satz für `--vehicle-type custom` in EUR/km |
+| `--route` | Neue Streckenbeschreibung |
+| `--purpose` | Neuer betrieblicher Anlass (Nutzungseinlage) |
+| `--days` | Neue Arbeitstage (Entfernungspauschale) |
+| `--mode` | Neues Verkehrsmittel (`private-car`, `other`) |
 | `--account` | Neues Konto |
 | `--foreign` | Neuer Fremdwährungsbetrag |
 | `--receipt` | Neuer Belegname |
@@ -618,6 +669,38 @@ Internen Transfer aktualisieren
 | `--clear-notes` | Entfernt die Bemerkung |
 
 **Beispiel:** `euer update transfer 1 --target-date 2026-02-02`
+
+### euer update commute
+
+Entfernungspauschale-Buchung aktualisieren
+
+**Syntax:** `euer update commute [-h] [--payment-date PAYMENT_DATE] [--km DISTANCE_KM]
+                          [--days DAYS] [--mode {private-car,other}]
+                          [--route ROUTE] [--vendor VENDOR] [--notes NOTES]
+                          [--receipt RECEIPT] [--force] [--allow-duplicate] id
+                       [--reasoning TEXT] [--assumption TEXT | --clear-assumptions]`
+
+**Voraussetzung:** Passende Skill-Bestätigung und, außer bei Einrichtung/Diagnose, eine vorhandene Datenbank.
+**Ausgabe:** Deutschsprachige Bestätigung; Fehler auf stderr.
+
+| Argument | Bedeutung |
+|---|---|
+| `--reasoning` | Fallbezogene Begründung der aktuellen Einordnung |
+| `--assumption` | Entscheidungsrelevante Annahme, mehrfach angebbar |
+| `--clear-assumptions` | Zusammen mit neuer Begründung alle Annahmen leeren |
+| `id` | ID der Ausgabenbuchung |
+| `--payment-date`, `--date` | Neues Wertstellungsdatum |
+| `--km` | Neue einfache Entfernung (volle km) |
+| `--days` | Neue Arbeitstage |
+| `--mode` | Neues Verkehrsmittel (`private-car`, `other`) |
+| `--route` | Neue Streckennotiz |
+| `--vendor` | Neuer Buchungstext |
+| `--notes` | Neue Bemerkung |
+| `--receipt` | Neuer Belegname |
+| `--force` | Erzwingt Änderung trotz Schwellenwert-Überschreitung (> 5.000 EUR) |
+| `--allow-duplicate` | Erlaubt mögliches Duplikat trotz Ähnlichkeit |
+
+**Beispiel:** `euer update commute 42 --days 20`
 
 ### euer delete
 
@@ -840,6 +923,8 @@ Zeigt Zusammenfassung
 | `--include-private` | Zeigt zusätzlich Privateinlagen und Privatentnahmen |
 
 **Beispiel:** `euer summary --year 2026`
+
+Bei `Entfernungspauschale (Wohnung–Betriebsstätte)` (EÜR-Zeile 74 ab 2026) überwacht `summary` für `--mode other` den gesetzlichen Jahresdeckel von `4.500,00 EUR` und weist Rohsumme, nicht abziehbaren Überhang und den wirksamen EÜR-Ansatz separat aus; `private-car` ist ungedeckelt. `Fahrtkosten (Nutzungseinlage)` erscheint in EÜR-Zeile 72 (2026) bzw. 71 (2025).
 
 ### euer vat-report
 

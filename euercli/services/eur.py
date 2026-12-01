@@ -124,6 +124,7 @@ FORM_FIELDS: dict[int, dict[str, EurField]] = {
             ),
             "meal_allowance": (65, "Verpflegungsmehraufwendungen"),
             "vehicle_use_contribution": (72, "Fahrtkosten (Nutzungseinlage)"),
+            "commute_allowance": (74, "Entfernungspauschale (Wohnung–Betriebsstätte)"),
             "small_business_income": (12, "Betriebseinnahmen als Kleinunternehmer"),
             "small_business_non_taxable_subset": (
                 13,
@@ -162,6 +163,7 @@ CATEGORY_EUR_KEYS: dict[tuple[str, str], str] = {
     ("Bewirtungsaufwendungen", "expense"): "entertainment",
     ("Verpflegungsmehraufwendungen", "expense"): "meal_allowance",
     ("Fahrtkosten (Nutzungseinlage)", "expense"): "vehicle_use_contribution",
+    ("Entfernungspauschale (Wohnung–Betriebsstätte)", "expense"): "commute_allowance",
     ("Betriebseinnahmen als Kleinunternehmer", "income"): "small_business_income",
     ("Nicht steuerbare Umsätze", "income"): "small_business_non_taxable_subset",
     ("Umsatzsteuerpflichtige Betriebseinnahmen", "income"): "taxable_business_income",
@@ -194,6 +196,7 @@ CATEGORY_FIELD_KEYS: dict[str, str] = {
     "entertainment": "entertainment_deductible",
     "meal_allowance": "meal_allowance",
     "vehicle_use_contribution": "vehicle_use_contribution",
+    "commute_allowance": "commute_allowance",
     "small_business_income": "small_business_income",
     "small_business_non_taxable_subset": "small_business_non_taxable_subset",
     "taxable_business_income": "taxable_business_income",
@@ -246,3 +249,11 @@ def is_small_business_subset(category_key: str | None) -> bool:
 
 def is_paid_vat_category(category_key: str | None) -> bool:
     return category_key == "vat_paid"
+
+
+def is_vehicle_use_category(category_key: str | None) -> bool:
+    return category_key == "vehicle_use_contribution"
+
+
+def is_commute_category(category_key: str | None) -> bool:
+    return category_key == "commute_allowance"

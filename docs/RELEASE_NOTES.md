@@ -45,6 +45,21 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
   werden beim Belegscan nun als unterstützte Belegdateien erkannt und nicht mehr als
   `unsupported_extension` übersprungen. Wie bei `.tif`, `.tiff` und `.webp` muss
   `.xml` in `--receipt` explizit mit Endung angegeben werden.
+- **Fahrtkosten mit Privatfahrzeug (Spec 031, Schema `013_vehicle_use_fields`):**
+  Einzelne betriebliche Auswärtstätigkeiten mit Privatfahrzeugen (`Fahrtkosten (Nutzungseinlage)`)
+  lassen sich nun mit strukturiertem Eigenbeleg direkt über `euer add expense` /
+  `update expense` (`--km`, `--vehicle-type car|motorcycle|custom`, `--trip-rate`,
+  `--route`, `--purpose`) erfassen und berechnen. Sie werden als Nutzungseinlage ohne
+  Vorsteuerabzug geführt (`is_private_paid = 1`, EÜR-Zeile 72 für 2026) und gelten
+  mit vollständigen Fahrtdaten ohne externe Belegdatei als belegt.
+- **Entfernungspauschale (Spec 032, Schema `014_commute_allowance_fields`):**
+  Periodenbezogene Wege zwischen Wohnung und erster Betriebsstätte für 2026 (0,38 EUR/km
+  ab dem ersten vollen Kilometer) lassen sich über `euer add commute` und
+  `euer update commute` erfassen (`--km`, `--days`, `--mode private-car|other`, `--route`).
+  Die Kategorie `Entfernungspauschale (Wohnung–Betriebsstätte)` fließt in EÜR-Zeile 74
+  ein; bei `--mode other` überwacht `summary` den Jahresdeckel von 4.500,00 EUR, während
+  `private-car` ungedeckelt und als Kfz-Nutzungseinlage (`is_private_paid = 1`) zählt.
+  `euer init` legt die neuen Felder und die Kategorie automatisch an (Migrationen `013` und `014`).
 
 ## 0.17.0
 

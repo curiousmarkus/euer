@@ -219,6 +219,16 @@ Jahreszuordnung.
 | `vat_code` | UStVA-Klasse | z.B. `input_invoice`, `reverse_charge_eu` |
 | `account` | Konto | Verwendetes Bankkonto/Zahlart |
 | `receipt_name`| Belegdatei | Name der Belegdatei (z. B. `.pdf`, `.jpg`, `.xml`) |
+| `trip_distance_km` | Fahrtstrecke (km) | Nur Nutzungseinlage: gesamte Fahrtstrecke (> 0) |
+| `trip_rate_per_km` | Kilometer-Satz | Nutzungseinlage: `0.30` (Pkw), `0.20` (Motorrad) oder `--trip-rate` |
+| `trip_vehicle_type`| Fahrzeugtyp | `car`, `motorcycle`, `custom` |
+| `trip_route` | Reiseroute | Start/Ziel/Zwischenstationen der Einzelfahrt |
+| `trip_purpose` | Reiseanlass | Betrieblicher Zweck der Einzelfahrt |
+| `commute_distance_km`| Einfache Entfernung | Entfernungspauschale: volle km (> 0) |
+| `commute_days` | Arbeitstage | Entfernungspauschale: Tage im Zeitraum (> 0) |
+| `commute_rate_per_km`| Pauschalsatz | Entfernungspauschale: `0.38` EUR/km (ab 2026) |
+| `commute_mode` | Verkehrsmittel | `private_car` (ungedeckelt) oder `other` (4.500-EUR-Deckel) |
+| `commute_route` | Streckennotiz | Kurze Beschreibung Wohnung–Betriebsstätte |
 | `notes` | Notizen | Optionale Bemerkungen |
 
 #### Einnahmen (income)
@@ -398,6 +408,51 @@ Solange Bewirtungen ungeprüft sind, bleibt die EÜR-Auswertung unvollständig.
 Bereits vorhandene Vorsteuerwerte können in Berichten vorläufig berücksichtigt
 sein; Hinweise und UStVA-Diagnosen müssen vor der Übernahme nach ELSTER geklärt
 werden. Ein technisch gesetzter Status ersetzt keine vollständigen Belege.
+
+### Fahrtkosten mit Privatfahrzeug (Nutzungseinlage)
+
+Betriebliche Auswärtstätigkeiten mit einem nicht zum Betriebsvermögen gehörenden
+Privatfahrzeug werden als **Einzelbuchungen** in der Kategorie
+`Fahrtkosten (Nutzungseinlage)` erfasst (EÜR-Zeile 72 ab 2026, Zeile 71 für 2025).
+
+- **Sätze und Berechnung:** `--vehicle-type car` nutzt `0,30 EUR/km`, `motorcycle`
+  `0,20 EUR/km`, `custom` einen expliziten `--trip-rate`-Satz (`amount_eur = -(km × Satz)`).
+  Ohne `--amount` berechnet `euer` den Betrag automatisch; ein explizites
+  `--amount` wird gegen `km × Satz` geprüft (Rundungstoleranz max. `0,02 EUR`).
+- **Strukturierter Eigenbeleg:** Für jede Buchung sind `--km`, `--route` und `--purpose`
+  anzugeben; damit entfällt die Pflicht zu einer externen Belegdatei. Fehlen
+  Eigenbelegfelder bei manueller Anlage, markiert `euer incomplete list` die Buchung.
+- **Steuer- und Kontenregeln:** Kein Vorsteuerabzug (`vat_input = 0`, keine
+  UStVA-Vorsteuer), kein Reverse Charge, zwingend `is_private_paid = 1`
+  (`Nutzungseinlage`). Ein betriebliches Bank-/Kassenkonto (`--account giro` o. Ä.)
+  wird abgelehnt; ein privates Konto oder leeres `--account` ist zulässig.
+- **Abgrenzung:** Keine pauschalen Monats-Sammelbuchungen und **niemals**
+  `--vehicle-type custom` für Fahrten zwischen Wohnung und erster Betriebsstätte
+  zweckentfremden — hierfür gilt ausschließlich die Entfernungspauschale (`add commute`).
+
+### Entfernungspauschale (Wohnung – erste Betriebsstätte)
+
+Wege zwischen Wohnung und **erster Betriebsstätte** nach § 4 Abs. 5 Satz 1 Nr. 6
+EStG werden für 2026 mit `euer add commute` periodenbezogen (z. B. monatlich oder
+jährlich) in der Kategorie `Entfernungspauschale (Wohnung–Betriebsstätte)` erfasst
+(EÜR-Zeile 74; `0,38 EUR/km` ab dem ersten vollen Kilometer).
+
+- **Eingabe:** `--km <int>` (einfache Entfernung in vollen Kilometern),
+  `--days <int>` (Arbeitstage im Zeitraum), `--mode private-car|other`,
+  `--route "<Notiz>"` und `--date <YYYY-MM-DD>`. Aktuell ist ausschließlich das
+  Zahlungsjahr `2026` freigeschaltet; andere Jahre werden abgewiesen.
+- **`private-car` vs. `other`:**
+  - `private-car` (Privat-PKW): ungedeckelter Ansatz in Zeile 74; gilt steuerlich
+    als Nutzungseinlage (`is_private_paid = 1`).
+  - `other` (ÖPNV/Bahn/Fahrrad/zu Fuß): in `summary` gilt der gesetzliche
+    Jahresdeckel von `4.500,00 EUR` (Rohsumme, Überhang und gedeckelter Ansatz
+    werden separat ausgewiesen); zählt nicht als Kfz-Nutzungseinlage
+    (`is_private_paid = 0`). Tatsächliche ÖPNV-Tickets dürfen bei Ansatz der
+    Entfernungspauschale nicht doppelt als zusätzliche Betriebsausgabe gebucht
+    werden (Günstigerprüfung vorab außerhalb der CLI).
+- **Pflichtregeln:** Kein Vorsteuerabzug (`vat_input = 0`), kein Reverse Charge,
+  kein betriebliches Zahlungskonto; vollständige `commute_*`-Angaben dienen als
+  Eigenbeleg ohne externe Belegdatei.
 
 ### Cashback vom Geschäftskonto
 

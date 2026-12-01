@@ -12,6 +12,7 @@ from pathlib import Path
 from . import VERSION
 from .backup import ensure_daily_backup
 from .commands import (
+    cmd_add_commute,
     cmd_add_expense,
     cmd_add_income,
     cmd_add_private_deposit,
@@ -50,6 +51,7 @@ from .commands import (
     cmd_trash_empty,
     cmd_trash_list,
     cmd_undo,
+    cmd_update_commute,
     cmd_update_expense,
     cmd_update_income,
     cmd_update_private_transfer,
@@ -239,13 +241,41 @@ def build_parser() -> argparse.ArgumentParser:
         "--invoice-date",
         help="Rechnungsdatum (YYYY-MM-DD)",
     )
-    add_expense_parser.add_argument("--vendor", required=True, help="Lieferant/Zweck")
+    add_expense_parser.add_argument("--vendor", help="Lieferant/Zweck")
     add_expense_parser.add_argument("--category", help="Kategorie")
     add_expense_parser.add_argument(
         "--ledger-account",
         help="Buchungskonto aus dem Kontenrahmen (setzt Kategorie automatisch)",
     )
-    add_expense_parser.add_argument("--amount", required=True, type=float, help="Betrag in EUR")
+    add_expense_parser.add_argument("--amount", type=float, help="Betrag in EUR")
+    add_expense_parser.add_argument(
+        "--km",
+        dest="trip_distance_km",
+        type=float,
+        help="Gefahrene Kilometer (nur Fahrtkosten Nutzungseinlage)",
+    )
+    add_expense_parser.add_argument(
+        "--vehicle-type",
+        dest="trip_vehicle_type",
+        choices=["car", "motorcycle", "custom"],
+        help="Fahrzeugtyp für Nutzungseinlage: car (0,30 €), motorcycle (0,20 €) oder custom",
+    )
+    add_expense_parser.add_argument(
+        "--trip-rate",
+        dest="trip_rate_per_km",
+        type=float,
+        help="Kilometersatz in EUR (erforderlich bei --vehicle-type custom)",
+    )
+    add_expense_parser.add_argument(
+        "--route",
+        dest="trip_route",
+        help="Konkrete Strecke / Ziel (nur Fahrtkosten Nutzungseinlage)",
+    )
+    add_expense_parser.add_argument(
+        "--purpose",
+        dest="trip_purpose",
+        help="Betrieblicher Anlass der Fahrt (nur Fahrtkosten Nutzungseinlage)",
+    )
     add_expense_parser.add_argument("--account", help="Bankkonto")
     add_expense_parser.add_argument("--foreign", help="Fremdwährungsbetrag")
     add_expense_parser.add_argument("--receipt", help="Belegname")
@@ -407,6 +437,59 @@ def build_parser() -> argparse.ArgumentParser:
     add_transfer_parser.add_argument("--notes", help="Bemerkung")
     add_transfer_parser.set_defaults(func=cmd_add_transfer)
 
+    # add commute
+    add_commute_parser = add_subparsers.add_parser(
+        "commute", help="Entfernungspauschale (Wohnung – erste Betriebsstätte) hinzufügen"
+    )
+    add_commute_parser.add_argument(
+        "--payment-date",
+        "--date",
+        dest="payment_date",
+        required=True,
+        help="Wertstellungsdatum / Periodenende (YYYY-MM-DD)",
+    )
+    add_commute_parser.add_argument(
+        "--km",
+        dest="commute_distance_km",
+        type=float,
+        required=True,
+        help="Einfache Entfernung in vollen Kilometern",
+    )
+    add_commute_parser.add_argument(
+        "--days",
+        dest="commute_days",
+        type=int,
+        required=True,
+        help="Anzahl Arbeitstage an der ersten Betriebsstätte im Zeitraum",
+    )
+    add_commute_parser.add_argument(
+        "--mode",
+        dest="commute_mode",
+        choices=["private-car", "other"],
+        required=True,
+        help="Fortbewegungsart: private-car (ohne Deckel) oder other (max. 4.500 EUR/Jahr)",
+    )
+    add_commute_parser.add_argument(
+        "--route",
+        dest="commute_route",
+        required=True,
+        help="Kurze Strecken-Notiz (z. B. 'Wohnung – Büro')",
+    )
+    add_commute_parser.add_argument("--vendor", help="Optionaler Buchungstitel")
+    add_commute_parser.add_argument("--receipt", help="Optionaler Belegname")
+    add_commute_parser.add_argument("--notes", help="Bemerkung")
+    add_commute_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Erzwingt Buchung trotz Schwellenwert-Überschreitung oder möglicher Duplikate",
+    )
+    add_commute_parser.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="Erlaubt mögliches Duplikat trotz Ähnlichkeit",
+    )
+    add_commute_parser.set_defaults(func=cmd_add_commute)
+
     # --- list ---
     list_parser = subparsers.add_parser("list", help="Listet Daten")
     list_parser.add_argument(
@@ -535,6 +618,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Neues Buchungskonto aus dem Kontenrahmen",
     )
     upd_exp_parser.add_argument("--amount", type=float, help="Neuer Betrag")
+    upd_exp_parser.add_argument(
+        "--km",
+        dest="km",
+        type=float,
+        help="Neue Kilometerzahl (Fahrtkosten oder Entfernungspauschale)",
+    )
+    upd_exp_parser.add_argument(
+        "--vehicle-type",
+        dest="trip_vehicle_type",
+        choices=["car", "motorcycle", "custom"],
+        help="Neuer Fahrzeugtyp (nur Fahrtkosten Nutzungseinlage)",
+    )
+    upd_exp_parser.add_argument(
+        "--trip-rate",
+        dest="trip_rate_per_km",
+        type=float,
+        help="Neuer Kilometersatz in EUR (nur Fahrtkosten Nutzungseinlage)",
+    )
+    upd_exp_parser.add_argument(
+        "--route",
+        dest="route",
+        help="Neue Strecke (Fahrtkosten oder Entfernungspauschale)",
+    )
+    upd_exp_parser.add_argument(
+        "--purpose",
+        dest="trip_purpose",
+        help="Neuer betrieblicher Anlass (nur Fahrtkosten Nutzungseinlage)",
+    )
+    upd_exp_parser.add_argument(
+        "--days",
+        dest="commute_days",
+        type=int,
+        help="Neue Anzahl Arbeitstage (nur Entfernungspauschale)",
+    )
+    upd_exp_parser.add_argument(
+        "--mode",
+        dest="commute_mode",
+        choices=["private-car", "other"],
+        help="Neue Fortbewegungsart (nur Entfernungspauschale)",
+    )
     upd_exp_parser.add_argument("--account", help="Neues Konto")
     upd_exp_parser.add_argument("--foreign", help="Neuer Fremdwährungsbetrag")
     upd_exp_parser.add_argument("--receipt", help="Neuer Belegname")
@@ -722,12 +845,59 @@ def build_parser() -> argparse.ArgumentParser:
     )
     upd_transfer_parser.set_defaults(func=cmd_update_transfer)
 
+    # update commute (Alias auf Ausgabe-Update für Entfernungspauschalen)
+    upd_commute_parser = update_subparsers.add_parser(
+        "commute", help="Entfernungspauschale aktualisieren"
+    )
+    upd_commute_parser.add_argument("id", type=int, help="ID der Buchung")
+    upd_commute_parser.add_argument(
+        "--payment-date",
+        "--date",
+        dest="payment_date",
+        help="Neues Wertstellungsdatum / Periodenende",
+    )
+    upd_commute_parser.add_argument(
+        "--km",
+        dest="commute_distance_km",
+        type=float,
+        help="Neue einfache Entfernung in vollen Kilometern",
+    )
+    upd_commute_parser.add_argument(
+        "--days",
+        dest="commute_days",
+        type=int,
+        help="Neue Anzahl Arbeitstage",
+    )
+    upd_commute_parser.add_argument(
+        "--mode",
+        dest="commute_mode",
+        choices=["private-car", "other"],
+        help="Neue Fortbewegungsart",
+    )
+    upd_commute_parser.add_argument("--route", dest="commute_route", help="Neue Strecken-Notiz")
+    upd_commute_parser.add_argument("--vendor", help="Neuer Buchungstitel")
+    upd_commute_parser.add_argument("--receipt", help="Neuer Belegname")
+    upd_commute_parser.add_argument("--notes", help="Neue Bemerkung")
+    upd_commute_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Erzwingt Änderung trotz Schwellenwert-Überschreitung oder möglicher Duplikate",
+    )
+    upd_commute_parser.add_argument(
+        "--allow-duplicate",
+        action="store_true",
+        help="Erlaubt mögliches Duplikat trotz Ähnlichkeit",
+    )
+    upd_commute_parser.set_defaults(func=cmd_update_commute)
+
     for booking_parser in (
         add_expense_parser,
+        add_commute_parser,
         add_income_parser,
         add_private_deposit_parser,
         add_private_withdrawal_parser,
         upd_exp_parser,
+        upd_commute_parser,
         upd_inc_parser,
         upd_private_parser,
     ):
@@ -736,7 +906,12 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument(
             "--assumption", dest="assumptions", action="append", help="Annahme (wiederholbar)"
         )
-        if booking_parser in (upd_exp_parser, upd_inc_parser, upd_private_parser):
+        if booking_parser in (
+            upd_exp_parser,
+            upd_commute_parser,
+            upd_inc_parser,
+            upd_private_parser,
+        ):
             group.add_argument(
                 "--clear-assumptions",
                 dest="assumptions",

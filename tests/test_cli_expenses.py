@@ -28,9 +28,9 @@ class CLIExpensesTestCase(BaseCLITestCase):
             rc,
             vat_input,
             vat_output,
-            *entertainment_fields,
+            *trailing_fields,
         ) = rows[1]
-        self.assertEqual(entertainment_fields, [""] * 6)
+        self.assertEqual(trailing_fields, [""] * 16)
         self.assertEqual(payment_date, "2026-01-15")
         self.assertEqual(invoice_date, "")
         self.assertEqual(vendor, "TestVendor")

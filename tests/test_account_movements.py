@@ -895,7 +895,10 @@ class AccountMovementsTest(BaseCLITestCase):
             db.commit()
             old_audit = db.execute("SELECT * FROM audit_log").fetchall()
         plan = json.loads(self.command("init", "--dry-run", "--json"))
-        self.assertEqual([m["id"] for m in plan["pending_migrations"]], ["012_account_movements"])
+        self.assertEqual(
+            [m["id"] for m in plan["pending_migrations"]],
+            ["012_account_movements", "013_vehicle_use_fields", "014_commute_allowance_fields"],
+        )
         self.command("init")
         self.command("init")
         with closing(sqlite3.connect(self.db_path)) as db:

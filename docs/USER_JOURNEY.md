@@ -225,6 +225,8 @@ den Zahlungseingang später. Eine Rechnung allein belegt noch keinen Zahlungsein
 | Geschäftlicher Bewirtungsbeleg | Gesamten Zahlbetrag inklusive Trinkgeld erfassen; belegte abziehbare Vorsteuer und Prüfstatus festhalten (siehe unten) |
 | Fremdwährung | Tatsächlichen EUR-Zahlbetrag verwenden, Originalbetrag zusätzlich dokumentieren |
 | Teilzahlung, Sammelzahlung, Erstattung oder unklare Zuordnung | Sachverhalt klären und Aufteilung dokumentieren; keinen ungeprüften Standardfall unterstellen |
+| Betriebliche Fahrt mit Privatfahrzeug | Einzelfahrt mit `euer add expense` (`--km`, `--route`, `--purpose`) als `Fahrtkosten (Nutzungseinlage)` erfassen |
+| Entfernungspauschale (Wohnung – erste Betriebsstätte, 2026) | Periodenbezogen mit `euer add commute --km ... --days ... --mode ... --route ...` erfassen |
 
 Korrekturen erfolgen über `euer update`; versehentliche Änderungen, Neuanlagen oder
 Löschungen können mit `euer undo` atomar zurückgenommen werden. Gelöschte Einträge

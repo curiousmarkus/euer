@@ -5,11 +5,13 @@ from pathlib import Path
 from ..config import load_config
 from ..db import get_db_connection
 from ..importers import get_tax_config
+from ..services.commute import summarize_commute_year
 from ..services.entertainment import calculate_entertainment_breakdown
 from ..services.eur import (
     get_category_display_name,
     get_category_eur_line,
     get_eur_field,
+    is_commute_category,
     is_entertainment_category,
     is_small_business_subset,
 )
@@ -151,6 +153,8 @@ def cmd_summary(args):
         (str(year),),
     ).fetchall()
 
+    commute_summary = summarize_commute_year(conn, year=year)
+
     print("Ausgaben nach Kategorie:")
     expense_total = Decimal("0.00")
     total_input_vat = Decimal("0.00")
@@ -179,6 +183,18 @@ def cmd_summary(args):
                 print(
                     f"  {'Bewirtung – vorläufig nicht abziehbar':<56} "
                     f"{provisional_entertainment_non_deductible:>12.2f} EUR"
+                )
+            continue
+
+        if is_commute_category(row["eur_key"]):
+            amount = -commute_summary.deductible_total
+            label = _eur_label(row["name"], row["eur_key"], year)
+            print(f"  {label:<56} {amount:>12.2f} EUR")
+            expense_total += amount
+            if commute_summary.other_capped:
+                print(
+                    f"  {label + ' – nicht abziehbar (> 4.500 EUR Deckel)':<56} "
+                    f"{commute_summary.other_non_deductible_total:>12.2f} EUR"
                 )
             continue
 

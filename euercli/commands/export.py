@@ -238,13 +238,41 @@ def _cmd_export(args):
             "private_classification",
         }.issubset(income_columns)
 
+        has_vehicle_cols = {
+            "trip_distance_km",
+            "trip_rate_per_km",
+            "trip_vehicle_type",
+            "trip_route",
+            "trip_purpose",
+        }.issubset(expense_columns)
+        has_commute_cols = {
+            "commute_distance_km",
+            "commute_days",
+            "commute_rate_per_km",
+            "commute_mode",
+            "commute_route",
+        }.issubset(expense_columns)
+        vehicle_select = (
+            "e.trip_distance_km, e.trip_rate_per_km, e.trip_vehicle_type, e.trip_route, e.trip_purpose"
+            if has_vehicle_cols
+            else "NULL AS trip_distance_km, NULL AS trip_rate_per_km, NULL AS trip_vehicle_type, "
+            "NULL AS trip_route, NULL AS trip_purpose"
+        )
+        commute_select = (
+            "e.commute_distance_km, e.commute_days, e.commute_rate_per_km, e.commute_mode, e.commute_route"
+            if has_commute_cols
+            else "NULL AS commute_distance_km, NULL AS commute_days, NULL AS commute_rate_per_km, "
+            "NULL AS commute_mode, NULL AS commute_route"
+        )
+
         # Ausgaben laden
         expenses = conn.execute(
             f"""SELECT e.receipt_name, e.payment_date, e.invoice_date, e.invoice_number, e.vendor,
                       c.name as category, c.eur_key,
                       e.amount_eur, e.account, e.ledger_account, e.foreign_amount, e.notes,
                       e.rc_type, e.vat_input, e.vat_output, e.vat_rate, e.vat_code,
-                      e.entertainment_tip_eur, e.entertainment_vat_status
+                      e.entertainment_tip_eur, e.entertainment_vat_status,
+                      {vehicle_select}, {commute_select}
                FROM expenses e
                LEFT JOIN categories c ON e.category_id = c.id
                {year_filter}
@@ -413,6 +441,16 @@ def _cmd_export(args):
                         "Bewirtung Kostenbasis",
                         "Bewirtung abziehbar",
                         "Bewirtung nicht abziehbar",
+                        "Kilometer",
+                        "Kilometersatz",
+                        "Fahrzeugtyp",
+                        "Strecke",
+                        "Anlass",
+                        "Entfernung (km)",
+                        "Arbeitstage",
+                        "Entfernungspauschale Satz",
+                        "Fortbewegungsart",
+                        "Pendelstrecke",
                     ]
                 )
                 for r in expenses:
@@ -438,6 +476,24 @@ def _cmd_export(args):
                             f"{r['vat_rate']:g}" if r["vat_rate"] is not None else "",
                             r["vat_code"] or "",
                             *entertainment_values,
+                            f"{r['trip_distance_km']:g}"
+                            if r["trip_distance_km"] is not None
+                            else "",
+                            f"{r['trip_rate_per_km']:.2f}"
+                            if r["trip_rate_per_km"] is not None
+                            else "",
+                            r["trip_vehicle_type"] or "",
+                            r["trip_route"] or "",
+                            r["trip_purpose"] or "",
+                            str(r["commute_distance_km"])
+                            if r["commute_distance_km"] is not None
+                            else "",
+                            str(r["commute_days"]) if r["commute_days"] is not None else "",
+                            f"{r['commute_rate_per_km']:.2f}"
+                            if r["commute_rate_per_km"] is not None
+                            else "",
+                            r["commute_mode"] or "",
+                            r["commute_route"] or "",
                         ]
                     )
 
@@ -624,6 +680,16 @@ def _cmd_export(args):
                     "Bewirtung Kostenbasis",
                     "Bewirtung abziehbar",
                     "Bewirtung nicht abziehbar",
+                    "Kilometer",
+                    "Kilometersatz",
+                    "Fahrzeugtyp",
+                    "Strecke",
+                    "Anlass",
+                    "Entfernung (km)",
+                    "Arbeitstage",
+                    "Entfernungspauschale Satz",
+                    "Fortbewegungsart",
+                    "Pendelstrecke",
                 ]
             )
             for r in expenses:
@@ -652,6 +718,16 @@ def _cmd_export(args):
                             (value if index == 1 else float(value)) if value else None
                             for index, value in enumerate(entertainment_values)
                         ],
+                        r["trip_distance_km"],
+                        r["trip_rate_per_km"],
+                        r["trip_vehicle_type"] or "",
+                        r["trip_route"] or "",
+                        r["trip_purpose"] or "",
+                        r["commute_distance_km"],
+                        r["commute_days"],
+                        r["commute_rate_per_km"],
+                        r["commute_mode"] or "",
+                        r["commute_route"] or "",
                     ]
                 )
             wb.save(exp_tmp)

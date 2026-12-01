@@ -41,6 +41,16 @@ DECISION_FIELDS = {
     "private_classification",
     "entertainment_tip_eur",
     "entertainment_vat_status",
+    "trip_distance_km",
+    "trip_rate_per_km",
+    "trip_vehicle_type",
+    "trip_route",
+    "trip_purpose",
+    "commute_distance_km",
+    "commute_days",
+    "commute_rate_per_km",
+    "commute_mode",
+    "commute_route",
 }
 
 

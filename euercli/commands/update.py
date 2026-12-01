@@ -11,9 +11,7 @@ from ..config import (
 )
 from ..db import get_db_connection
 from ..importers import get_tax_config
-from ..services.entertainment import calculate_entertainment_breakdown
 from ..services.errors import RecordNotFoundError, ValidationError
-from ..services.eur import is_entertainment_category
 from ..services.expenses import update_expense
 from ..services.income import update_income
 from ..services.internal_transfers import UNSET as TRANSFER_UNSET
@@ -21,7 +19,7 @@ from ..services.internal_transfers import update_internal_transfer
 from ..services.private_transfers import UNSET, update_private_transfer
 from ..services.validation import validate_date_plausibility
 from ..utils import normalize_cli_rc_type
-from .helpers import warn_unusual_date_order
+from .helpers import print_expense_details, warn_unusual_date_order
 
 
 def cmd_update_expense(args):
@@ -46,43 +44,54 @@ def cmd_update_expense(args):
     else:
         rc_type = None
 
+    warnings: list[str] = []
     try:
         expense = update_expense(
             conn,
             record_id=args.id,
             payment_date=args.payment_date,
-            invoice_date=args.invoice_date,
+            invoice_date=getattr(args, "invoice_date", None),
             vendor=args.vendor,
-            category_name=args.category,
-            ledger_account_key=args.ledger_account,
+            category_name=getattr(args, "category", None),
+            ledger_account_key=getattr(args, "ledger_account", None),
             ledger_accounts=ledger_accounts,
-            amount_eur=args.amount,
-            account=args.account,
-            foreign_amount=args.foreign,
+            amount_eur=getattr(args, "amount", None),
+            account=getattr(args, "account", None),
+            foreign_amount=getattr(args, "foreign", None),
             receipt_name=args.receipt,
-            invoice_number=args.invoice_number,
+            invoice_number=getattr(args, "invoice_number", None),
             notes=args.notes,
             reasoning=args.reasoning,
             assumptions=args.assumptions,
-            vat=args.vat,
+            vat=getattr(args, "vat", None),
             vat_rate=getattr(args, "vat_rate", None),
-            entertainment_tip_eur=args.entertainment_tip_eur,
-            entertainment_vat_status=args.entertainment_vat_status,
+            entertainment_tip_eur=getattr(args, "entertainment_tip_eur", None),
+            entertainment_vat_status=getattr(args, "entertainment_vat_status", None),
+            trip_rate_per_km=getattr(args, "trip_rate_per_km", None),
+            trip_vehicle_type=getattr(args, "trip_vehicle_type", None),
+            trip_purpose=getattr(args, "trip_purpose", None),
+            commute_distance_km=getattr(args, "commute_distance_km", None),
+            commute_days=getattr(args, "commute_days", None),
+            commute_mode=getattr(args, "commute_mode", None),
+            commute_route=getattr(args, "commute_route", None),
+            distance_km=getattr(args, "km", None),
+            route=getattr(args, "route", None),
             rc_type=rc_type,
-            private_paid=args.private_paid,
+            private_paid=getattr(args, "private_paid", None),
             private_accounts=private_accounts,
             tax_mode=tax_mode,
             audit_user=audit_user,
             force=getattr(args, "force", False),
             allow_duplicate=getattr(args, "allow_duplicate", False),
             amount_threshold=get_amount_threshold(config),
+            warnings_out=warnings,
         )
     except RecordNotFoundError:
         print(f"Fehler: Ausgabe #{args.id} nicht gefunden.", file=sys.stderr)
         conn.close()
         sys.exit(1)
     except ValidationError as exc:
-        if exc.code == "category_not_found" and args.category:
+        if exc.code == "category_not_found" and getattr(args, "category", None):
             print(f"Fehler: Kategorie '{args.category}' nicht gefunden.", file=sys.stderr)
             conn.close()
             sys.exit(1)
@@ -91,6 +100,8 @@ def cmd_update_expense(args):
         sys.exit(1)
 
     conn.close()
+    for warning in warnings:
+        print(f"Warnung: {warning}", file=sys.stderr)
     warn_unusual_date_order(expense.payment_date, expense.invoice_date)
     for w in validate_date_plausibility(
         payment_date=expense.payment_date,
@@ -99,27 +110,7 @@ def cmd_update_expense(args):
         print(f"Warnung: {w}", file=sys.stderr)
 
     print(f"Ausgabe #{args.id} aktualisiert.")
-
-    if is_entertainment_category(expense.category_eur_key):
-        breakdown = calculate_entertainment_breakdown(
-            amount_eur=expense.amount_eur,
-            vat_input=expense.vat_input,
-            vat_status=expense.entertainment_vat_status,
-        )
-        if breakdown.deductible_eur is None:
-            print(
-                "  Bewirtung: Vorsteuerbehandlung prüfen; ohne belegten Betrag "
-                "wird keine 70/30-Aufteilung berechnet."
-            )
-        else:
-            state = " (vorläufig, Belegprüfung offen)" if breakdown.provisional else ""
-            print(
-                f"  Bewirtung: Zahlbetrag {breakdown.paid_eur:.2f} EUR, "
-                f"Vorsteuer {breakdown.vat_input_eur:.2f} EUR, "
-                f"Kostenbasis {breakdown.cost_basis_eur:.2f} EUR, "
-                f"abziehbar {breakdown.deductible_eur:.2f} EUR, "
-                f"nicht abziehbar {breakdown.non_deductible_eur:.2f} EUR{state}"
-            )
+    print_expense_details(expense)
 
     warn_missing_receipt(
         expense.receipt_name,
@@ -127,6 +118,13 @@ def cmd_update_expense(args):
         "expenses",
         config,
     )
+
+
+def cmd_update_commute(args):
+    """Aktualisiert eine Entfernungspauschale (Alias auf Ausgabe-Update)."""
+    args.no_rc = False
+    args.rc = None
+    cmd_update_expense(args)
 
 
 def cmd_update_income(args):
