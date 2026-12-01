@@ -227,3 +227,7 @@ neue Version: Der allgemeine PyPI-Endpunkt kann kurz nach dem Upload noch die
 vorherige Version liefern, während der versionsbezogene Endpunkt bereits die
 neuen Dateien ausliefert. In diesem Fall nach Aktualisierung der Metadaten den
 Tap-Workflow erneut starten. Bei gemeinsamen Releases beide Formeln prüfen.
+
+### Post-Release-Nachgang (Website & lokal)
+- Im Website-Repo (`euer-website`) nach Add-on-Releases die statischen Versionshinweise (`/datev/versionshinweise`, `/e-rechnung/versionshinweise`) und ggf. `npm run sync:invoice-docs` aktualisieren.
+- Lokal bei Bedarf `brew update` ausführen, damit das eigene Tap den neuesten Formelstand hat.
