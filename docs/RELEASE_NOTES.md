@@ -39,7 +39,7 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
 
-## Unveröffentlicht
+## 0.18.0
 
 - **Belegsuche (`receipt unbooked`):** `.xml`-Dateien (z. B. XRechnungen im CII-/UBL-Format)
   werden beim Belegscan nun als unterstützte Belegdateien erkannt und nicht mehr als
@@ -63,9 +63,12 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
   `> 250` Jahrestage lösen eine Warnung aus, `> 366` Tage werden abgewiesen.
   `euer init` legt die neuen Felder und die Kategorie automatisch an (Migrationen `013` und `014`).
 
-**Upgrade.** Vor Migration `013`/`014` eine Sicherung anlegen, `euer init --dry-run` prüfen
-und mit `euer init` migrieren. Bestehende `Fahrtkosten (Nutzungseinlage)`-Buchungen bleiben
-unverändert erhalten. Bei DATEV-Nutzung für `Entfernungspauschale` ein passendes Sachkonto in
+**Upgrade.** Bei DATEV-Nutzung zuerst die Datenbank sichern und `euer-datev 0.7.0`
+mit Unterstützung für `013_vehicle_use_fields` und `014_commute_allowance_fields`
+installieren, danach den Core aktualisieren. Auch ohne DATEV vor Migration
+`013`/`014` eine Sicherung anlegen, `euer init --dry-run` prüfen und mit `euer init`
+migrieren. Bestehende `Fahrtkosten (Nutzungseinlage)`-Buchungen bleiben unverändert
+erhalten. Bei DATEV-Nutzung für `Entfernungspauschale` ein passendes Sachkonto in
 `[datev.ledger_accounts]` sowie optional für `--mode other` ein Verrechnungskonto in
 `[datev.accounts].commute_other` hinterlegen (ohne Verrechnungskonto wird `--mode other`
 mit Hinweis für Anlage EÜR Zeile 74 aus dem EXTF-Stapel ausgeschlossen).
