@@ -108,7 +108,7 @@ kann mit `--type expense` ausschließlich diesen Ordner prüfen.
 - Immer rekursiv innerhalb der ausgewählten Typordner; kein zusätzlicher
   Konfigurationsschalter für Rekursion.
 - Reguläre Dateien mit folgenden Endungen berücksichtigen, ohne Beachtung der
-  Groß-/Kleinschreibung: `.pdf`, `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`.
+  Groß-/Kleinschreibung: `.pdf`, `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`, `.xml`.
 - Dateien und Verzeichnisse mit Namen beginnend mit `.` oder `~$` ignorieren;
   ebenso `Thumbs.db`, `desktop.ini` und Dateien mit Endung `.tmp` (jeweils
   ohne Beachtung der Groß-/Kleinschreibung).
@@ -157,9 +157,10 @@ Dateien; er baut keinen unabhängigen Basename- oder Stammnamenabgleich.
   Name, danach `.pdf`, `.jpg`, `.jpeg`, `.png`. Nur der vom Resolver tatsächlich
   gewählte Treffer gilt als zugeordnet; weitere Dateien desselben Stamms nicht.
 - Scan-Endungen und implizite Resolver-Endungen haben unterschiedliche Zwecke:
-  `.tif`, `.tiff`, `.webp` sind mit expliziter Endung referenzierbar. Diese Spec
-  erweitert die bestehende implizite Endungssuche nicht. Eine nicht auflösbare
-  Referenz darf nicht durch einen eigenen Fallback des Scanners ersetzt werden.
+  `.tif`, `.tiff`, `.webp` und `.xml` (z. B. XRechnung) sind mit expliziter Endung
+  referenzierbar. Diese Spec erweitert die bestehende implizite Endungssuche nicht.
+  Eine nicht auflösbare Referenz darf nicht durch einen eigenen Fallback des Scanners
+  ersetzt werden.
 - Mehrere Buchungen dürfen dieselbe Datei referenzieren. Sie zählt trotzdem nur
   einmal als referenzierte Datei; eine Prüfung auf Doppelbuchungen erfolgt nicht.
 

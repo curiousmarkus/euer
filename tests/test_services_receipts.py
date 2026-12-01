@@ -131,6 +131,43 @@ class ServicesReceiptsTestCase(unittest.TestCase):
             self.assertEqual(res.total_files, 0)
             self.assertEqual(res.skipped_entries[0].reason, "non_regular_file")
 
+    def test_xml_receipts_are_scanned_and_matched_only_with_explicit_extension(self):
+        (self.expenses / "2026-02-01_xrechnung.xml").write_text("<Invoice/>", encoding="utf-8")
+        (self.income / "2026-02-05_ausgang.XML").write_text(
+            "<CrossIndustryInvoice/>", encoding="utf-8"
+        )
+
+        res = find_unbooked_receipts(self.db_path, self.config, 2026)
+        self.assertTrue(res.scan_complete)
+        self.assertEqual(res.total_files, 2)
+        self.assertEqual(res.referenced_files, 0)
+        self.assertEqual(res.unbooked_count, 2)
+        self.assertEqual(res.skipped_count, 0)
+        self.assertEqual(
+            [item.receipt_name for item in res.unbooked_files],
+            ["2026-02-01_xrechnung.xml", "2026-02-05_ausgang.XML"],
+        )
+
+        # Endungslose Referenz ordnet .xml nicht implizit zu; explizite Endung hingegen schon.
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO expenses (uuid, payment_date, vendor, amount_eur, receipt_name, hash) "
+            "VALUES ('exp-1', '2026-02-01', 'Lieferant', -119.0, '2026-02-01_xrechnung', 'h-exp-1')"
+        )
+        conn.execute(
+            "INSERT INTO income (uuid, payment_date, source, amount_eur, receipt_name, hash) "
+            "VALUES ('inc-1', '2026-02-05', 'Kunde', 500.0, '2026-02-05_ausgang.XML', 'h-inc-1')"
+        )
+        conn.commit()
+        conn.close()
+
+        res_after = find_unbooked_receipts(self.db_path, self.config, 2026)
+        self.assertTrue(res_after.scan_complete)
+        self.assertEqual(res_after.total_files, 2)
+        self.assertEqual(res_after.referenced_files, 1)
+        self.assertEqual(res_after.unbooked_count, 1)
+        self.assertEqual(res_after.unbooked_files[0].receipt_name, "2026-02-01_xrechnung.xml")
+
     def test_to_dict_contract(self):
         res = UnbookedResult(
             year=2026,

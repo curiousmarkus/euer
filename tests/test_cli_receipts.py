@@ -130,6 +130,22 @@ class CLIReceiptsTestCase(BaseCLITestCase):
         self.assertNotIn("Beleg 'invoice-only.pdf' nicht gefunden", result.stderr)
         self.assertNotIn("2026/Ausgaben", result.stderr)
 
+    def test_receipt_check_requires_explicit_xml_extension(self):
+        receipts_root = self.root / "receipts"
+        receipt_dir = receipts_root / "2026" / "Ausgaben"
+        receipt_dir.mkdir(parents=True)
+        self.write_config(f"[receipts]\nroot = '{receipts_root}'\n")
+
+        (receipt_dir / "2026-01-15_xrechnung.xml").write_text("<Invoice/>", encoding="utf-8")
+        self.add_expense(receipt="2026-01-15_xrechnung")
+        missing_result = self.run_cli(["receipt", "check", "--year", "2026", "--type", "expense"])
+        self.assertNotEqual(missing_result.returncode, 0)
+
+        self.add_expense(date="2026-01-16", vendor="Other", receipt="2026-01-15_xrechnung.xml")
+        self.run_cli(["delete", "expense", "1", "--force"], check=True)
+        ok_result = self.run_cli(["receipt", "check", "--year", "2026", "--type", "expense"])
+        self.assertEqual(ok_result.returncode, 0, msg=ok_result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

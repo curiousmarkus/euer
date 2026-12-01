@@ -39,6 +39,13 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
 
+## Unveröffentlicht
+
+- **Belegsuche (`receipt unbooked`):** `.xml`-Dateien (z. B. XRechnungen im CII-/UBL-Format)
+  werden beim Belegscan nun als unterstützte Belegdateien erkannt und nicht mehr als
+  `unsupported_extension` übersprungen. Wie bei `.tif`, `.tiff` und `.webp` muss
+  `.xml` in `--receipt` explizit mit Endung angegeben werden.
+
 ## 0.17.0
 
 Provider-Auszahlungen zwischen Betriebskonten lassen sich über `add transfer` erfassen.

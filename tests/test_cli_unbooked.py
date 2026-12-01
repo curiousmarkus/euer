@@ -236,6 +236,27 @@ class CLIUnbookedTestCase(BaseCLITestCase):
         warning_codes = [w["code"] for w in data["warnings"]]
         self.assertIn("invalid_receipt_reference", warning_codes)
 
+    def test_xml_receipts_are_detected_and_resolved_when_explicitly_referenced(self):
+        (self.expenses / "2026-03-01_xrechnung.xml").write_text("<Invoice/>", encoding="utf-8")
+        (self.income / "2026-03-02_ausgang.XML").write_text("<Invoice/>", encoding="utf-8")
+
+        response, data = self.scan()
+        self.assertEqual(response.returncode, 1)
+        self.assertEqual(data["total_files"], 2)
+        self.assertEqual(data["skipped_count"], 0)
+        self.assertEqual(
+            [item["receipt_name"] for item in data["unbooked_files"]],
+            ["2026-03-01_xrechnung.xml", "2026-03-02_ausgang.XML"],
+        )
+
+        self.add_expense(receipt="2026-03-01_xrechnung.xml")
+        self.add_income(receipt="2026-03-02_ausgang.XML")
+        response_zero, data_zero = self.scan()
+        self.assertEqual(response_zero.returncode, 0)
+        self.assertEqual(data_zero["total_files"], 2)
+        self.assertEqual(data_zero["referenced_files"], 2)
+        self.assertEqual(data_zero["unbooked_count"], 0)
+
 
 if __name__ == "__main__":
     import unittest

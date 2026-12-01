@@ -11,7 +11,9 @@ from ..config import get_receipt_config, resolve_receipt_path
 from ..db import get_db_connection
 from .errors import ValidationError
 
-SUPPORTED_EXTENSIONS = frozenset({".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"})
+SUPPORTED_EXTENSIONS = frozenset(
+    {".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".xml"}
+)
 BOOKING_TYPES = {"expense": "expenses", "income": "income"}
 
 

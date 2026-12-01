@@ -218,7 +218,7 @@ Jahreszuordnung.
 | `vat_rate` | USt-Satz | `19`, `7`, `0` oder leer |
 | `vat_code` | UStVA-Klasse | z.B. `input_invoice`, `reverse_charge_eu` |
 | `account` | Konto | Verwendetes Bankkonto/Zahlart |
-| `receipt_name`| Belegdatei | Name der PDF/JPG Datei |
+| `receipt_name`| Belegdatei | Name der Belegdatei (z. B. `.pdf`, `.jpg`, `.xml`) |
 | `notes` | Notizen | Optionale Bemerkungen |
 
 #### Einnahmen (income)
@@ -269,12 +269,17 @@ Das Jahr des Belegordners folgt dem `payment_date` der Buchung
 Jahresordner sicher ableiten.
 
 Hinweis: Fehlt die Dateiendung, prüft `euer receipt check` automatisch
-`.pdf`, `.jpg`, `.jpeg` und `.png`.
+`.pdf`, `.jpg`, `.jpeg` und `.png`. Weitere unterstützte Formate wie `.tif`,
+`.tiff`, `.webp` oder `.xml` (E-Rechnungen/XRechnung) müssen in `receipt_name`
+mit ihrer expliziten Dateiendung angegeben werden.
 `euer receipt unbooked --year YYYY --format json` prüft die Gegenrichtung:
 Welche Dateien im Zahlungsjahresordner haben keine auflösbare Referenz in einer
 aktiven Buchung? Vor einer Neubuchung zuerst vorhandene Buchungen und eine
 falsche Jahresablage prüfen. Ohne Zahlungsdatum ist eine Zuordnung zum
-gewählten Scan-Jahr vorläufig und wird als Warnung ausgegeben.
+gewählten Scan-Jahr vorläufig und wird als Warnung ausgegeben. Bei reinen
+E-Rechnungen (`.xml`) sollte pro Buchung nur die maßgebliche Belegdatei im
+Belegordner abgelegt werden; optionale Lese-PDFs im selben Ordner würden sonst
+als separate unzugeordnete Dateien erscheinen.
 
 ## Häufige Sonderfälle und Fehlerbehebung
 

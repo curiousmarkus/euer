@@ -1025,8 +1025,11 @@ Prüft Transaktionen auf fehlende Belege
 
 ### euer receipt unbooked
 
-Findet unterstützte Belegdateien im Zahlungsjahr ohne zugeordnete aktive Buchung.
+Findet unterstützte Belegdateien (`.pdf`, `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`, `.xml`)
+im Zahlungsjahr ohne zugeordnete aktive Buchung.
 Der Befehl scannt rekursiv die konfigurierten Ausgaben- und Einnahmenordner.
+Dateien mit Formaten außerhalb der impliziten Endungssuche (z. B. `.xml`) müssen
+mit expliziter Dateiendung per `--receipt` referenziert werden.
 Ein Treffer kann bereits gebucht sein, wenn die Belegreferenz fehlt oder falsch ist.
 Prüfe deshalb zuerst bestehende Buchungen und die Ablage im Zahlungsjahr; ordne
 einen vorhandenen Vorgang per `update ... --receipt ...` zu. Buche nur einen
