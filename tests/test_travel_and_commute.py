@@ -19,7 +19,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
     def test_add_expense_car_default_calculates_amount_and_sets_eigenbeleg(self) -> None:
         receipts_root = self.root / "Belege"
         receipts_root.mkdir()
-        self.write_config(f'[receipts]\nroot = "{receipts_root}"\n')
+        self.write_config(f'[receipts]\nroot = "{receipts_root.as_posix()}"\n')
 
         res = self.run_cli(
             [
@@ -235,7 +235,7 @@ class TestVehicleUseContribution(BaseCLITestCase):
     def test_manual_incomplete_record_and_update_expense(self) -> None:
         receipts_root = self.root / "Belege"
         receipts_root.mkdir()
-        self.write_config(f'[receipts]\nroot = "{receipts_root}"\n')
+        self.write_config(f'[receipts]\nroot = "{receipts_root.as_posix()}"\n')
 
         manual_res = self.run_cli(
             [
@@ -347,7 +347,7 @@ class TestCommuteAllowance(BaseCLITestCase):
     def test_add_and_update_commute_private_car_and_other(self) -> None:
         receipts_root = self.root / "Belege"
         receipts_root.mkdir()
-        self.write_config(f'[receipts]\nroot = "{receipts_root}"\n')
+        self.write_config(f'[receipts]\nroot = "{receipts_root.as_posix()}"\n')
 
         res1 = self.run_cli(
             [
@@ -420,7 +420,7 @@ class TestCommuteAllowance(BaseCLITestCase):
 
         # private_classification bei other + Privatkonto bleibt (False, 'none') ohne explizites --private-paid
         self.write_config(
-            '[accounts]\nprivate = ["p-giro"]\n[receipts]\nroot = "' + str(receipts_root) + '"\n'
+            f'[accounts]\nprivate = ["p-giro"]\n[receipts]\nroot = "{receipts_root.as_posix()}"\n'
         )
         self.run_cli(
             [
