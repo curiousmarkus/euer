@@ -45,6 +45,7 @@ from .commands import (
     cmd_receipt_unbooked,
     cmd_reconcile_account,
     cmd_reconcile_private,
+    cmd_report,
     cmd_restore,
     cmd_setup,
     cmd_summary,
@@ -1046,6 +1047,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Zeigt zusätzlich Privateinlagen und Privatentnahmen",
     )
     summary_parser.set_defaults(func=cmd_summary)
+
+    # --- report ---
+    report_parser = subparsers.add_parser("report", help="Erzeugt einen lokalen HTML-Prüfbericht")
+    report_parser.add_argument("--year", type=_receipt_year, required=True, help="Berichtsjahr")
+    report_parser.add_argument("--format", choices=["html"], default="html", help="Ausgabeformat")
+    report_parser.add_argument("--output", help="Ausgabeverzeichnis (Config oder ./exports)")
+    report_parser.add_argument("--company", metavar="NAME", help="Unternehmensname im Bericht")
+    report_parser.add_argument(
+        "--force", action="store_true", help="Bestehenden Bericht ausdrücklich ersetzen"
+    )
+    report_parser.set_defaults(func=cmd_report)
 
     # --- vat-report ---
     vat_report_parser = subparsers.add_parser(

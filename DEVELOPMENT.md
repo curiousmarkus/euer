@@ -162,6 +162,7 @@ damit Erweiterungen konsistent und risikoarm umgesetzt werden können.
 - **VAT Report**: ELSTER-naher UStVA-Arbeitsbericht (`vat-report`) mit
   Kennzahlen, periodengenauer Selektion, Warnungen sowie CSV/XLSX-Export.
 - **Export**: CSV (immer), XLSX optional via `openpyxl`.
+- **HTML-Prüfbericht**: `report` liefert eine eigenständige Datei mit dem Jahresüberblick. Der Report und `summary` nutzen dieselbe EÜR-Berechnung.
 - **Kontenrahmen**: Optionaler `[[ledger_accounts]]`-Kontenrahmen in der Config mit
   automatischer Kategorieauflösung bei `add`/`update`/`import`.
 - **Receipts**: Jahrzentrierte Belegpfade (`root/{year}/Typ`), `receipt check`,
@@ -438,14 +439,14 @@ Offene Change Requests werden innerhalb der jeweiligen Spec dokumentiert.
 | 011 | Reverse-Charge-Typ (EU vs. Drittland) | Implementiert |
 | 012 | `vat-report` | Implementiert |
 | 013 | Belegordner Jahr zuerst | Implementiert |
-| 014 | HTML-Prüfbericht für Buchungen | Offen |
+| 014 | HTML-Prüfbericht für Buchungen | Implementiert |
 | 015 | Multi-Channel-Distribution (PyPI, GitHub Releases, Homebrew) | Implementiert |
 | 016 | Agent-Safety & Guardrails (inkl. Importvorkommen und sichere Kontozuordnung) | Implementiert |
 | 017 | Nicht eingebuchte Belege erkennen (`receipt unbooked`) | Implementiert |
 | 018 | Bewirtungsaufwendungen, Vorsteuer und EÜR-Zuordnung (inkl. Review-Korrekturen) | Implementiert |
 | 019 | `euer doctor` (Umgebungs- und Pre-Flight-Diagnose) | Implementiert |
 | 020 | Transparente und sichere DB-Migrationen | Implementiert |
-| 021 | Versionierte Exportläufe mit Manifest (inkl. Snapshot- und Kollisionsschutz) | Implementiert |
+| 021 | Versionierte Exportläufe mit Manifest (inkl. Snapshot- und Kollisionsschutz sowie Buchungs-IDs in CSV/XLSX) | Implementiert |
 | 022 | Versionierter Skill als primäre Dokumentation und Bestätigung in der Config | Implementiert |
 | 023 | Begründungen und Annahmen an Buchungen und Privatvorgängen, Audit-Historie und Vollständigkeitsfilter | Implementiert |
 | 024 | Versionierter Regelkatalog und `--rule` als alternative Nachweisgrundlage | Offen |

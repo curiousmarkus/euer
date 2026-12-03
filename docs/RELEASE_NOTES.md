@@ -39,6 +39,25 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
 
+## Unveröffentlicht
+
+- **Buchungs-ID im Export:** `euer export` schreibt die IDs von Ausgaben und
+  Einnahmen in die letzte Spalte der CSV- und Excel-Dateien. Nach dem Update
+  kannst du mit `euer export --year YYYY --versioned` einen neuen Exportlauf
+  für deine bestehenden Buchungen erzeugen. Das Update genügt für bestehende
+  Datenbanken und Konfigurationen.
+
+- **Lokaler HTML-Prüfbericht:** `euer report --year YYYY` erzeugt eine
+  Browserdatei mit dem Jahresüberblick, Monatswerten, Prüfhinweisen,
+  filterbaren Buchungen und einem ELSTER-Abschnitt für EÜR und UStVA.
+  Der Agent kann den Unternehmensnamen aus dem Mandanten-Dossier mit
+  `--company` übergeben. Bestehende Berichtsdateien lassen sich mit
+  `--force` ausdrücklich ersetzen. Das Update genügt für bestehende Datenbanken.
+
+**Agenten-Dateien.** Das Skill-Bundle 1.7.0 aus dem von `euer doctor`
+genannten Pfad vollständig installieren und neu laden. Anschließend den
+gelesenen Stand mit `euer setup --set skill.version "1.7.0"` bestätigen.
+
 ## 0.18.0
 
 - **Belegsuche (`receipt unbooked`):** `.xml`-Dateien (z. B. XRechnungen im CII-/UBL-Format)

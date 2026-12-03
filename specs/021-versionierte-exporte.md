@@ -44,6 +44,15 @@ Der Modus ist keine rechtlich revisionssichere Archivierung.
   „Audit-Archiv“ als Produkteigenschaft verwenden.
 - Standardexport ohne `--versioned` erfüllt den Überschreibschutz aus Spec 016.
 
+## Buchungs-ID in den Einzelbuchungen
+
+Standardexport und versionierter Export ergänzen die Ausgaben- und Einnahmendateien
+in CSV und XLSX jeweils um die letzte Spalte `Buchungs-ID`. Der Wert ist die
+numerische ID der Buchung aus der Datenbank. Zusammen mit dem Buchungstyp im
+Dateinamen lässt sich damit eine Referenz wie „Ausgabe #57“ auflösen. Das gilt
+auch für bestehende Buchungen. Beim CSV-Import erhalten neu angelegte Buchungen
+ihre IDs aus der Zieldatenbank.
+
 ## Akzeptanzfälle
 
 - Zwei Läufe am selben Tag, vorhandenes Ziel, fehlendes XLSX-Extra, Fehler
@@ -76,5 +85,7 @@ Die Fälle laufen in `tests/test_export_versioned.py` (Klasse
 | Prüfung ohne DB, Skill-Bestätigung und gültige Config | `test_verify_works_without_database_skill_or_project_config` |
 | XLSX ohne Zeilenzahl, erfolgreiche Prüfung | `test_versioned_export_xlsx` |
 | Standardexport: Schutz, explizites Überschreiben und Rollback | `tests/test_export_guardrails.py` |
+| Buchungs-IDs in CSV und Reimport mit neuen IDs | `tests/test_cli_import_export.py` (`test_export_csv`, `test_export_csv_all_years_default`) |
+| Buchungs-IDs in XLSX | `tests/test_xlsx_exports.py` (`test_standard_xlsx_export_contains_transactions`) |
 
 Diese Regressionstests sind keine plattformübergreifende Release-Abnahme.

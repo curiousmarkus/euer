@@ -116,6 +116,17 @@ account_number = "8400"
         self.assertEqual(inc_rows[1][8], "erloese-19")
         self.assertEqual(inc_rows[1][9], "8400")
 
+        for path, booking_type in ((exp_file, "Ausgaben"), (inc_file, "Einnahmen")):
+            with self.subTest(booking_type=booking_type):
+                imported = self.run_cli(
+                    ["import", "--file", str(path), "--format", "csv", "--allow-duplicate"],
+                    check=True,
+                )
+                self.assertIn(f"{booking_type} angelegt: 1", imported.stdout)
+
+        self.assertEqual({row[0] for row in self.list_expenses_csv()[1:]}, {"1", "2"})
+        self.assertEqual({row[0] for row in self.list_income_csv()[1:]}, {"1", "2"})
+
     def test_export_csv_includes_rc_type(self):
         self.add_expense(
             vendor="OpenAI",
@@ -150,10 +161,10 @@ account_number = "8400"
         self.assertEqual(rows[1][12], "third-country")
 
     def test_export_csv_all_years_default(self):
-        self.add_expense(date="2025-12-31", vendor="Alt")
         self.add_expense(date="2026-01-15", vendor="Neu")
-        self.add_income(date="2025-12-05", source="Alt")
+        self.add_expense(date="2025-12-31", vendor="Alt")
         self.add_income(date="2026-02-01", source="Neu")
+        self.add_income(date="2025-12-05", source="Alt")
         self.add_private_deposit(date="2025-12-20", amount="100.00", description="Alt")
         self.add_private_deposit(date="2026-02-20", amount="200.00", description="Neu")
         export_dir = self.root / "exports"
@@ -179,12 +190,14 @@ account_number = "8400"
         inc_rows = list(csv.reader(inc_file.read_text(encoding="utf-8-sig").splitlines()))
         private_rows = list(csv.reader(private_file.read_text(encoding="utf-8-sig").splitlines()))
 
-        exp_dates = {row[1] for row in exp_rows[1:]}
-        inc_dates = {row[1] for row in inc_rows[1:]}
-        self.assertIn("2025-12-31", exp_dates)
-        self.assertIn("2026-01-15", exp_dates)
-        self.assertIn("2025-12-05", inc_dates)
-        self.assertIn("2026-02-01", inc_dates)
+        self.assertEqual(exp_rows[0][-1], "Buchungs-ID")
+        self.assertEqual(inc_rows[0][-1], "Buchungs-ID")
+        self.assertEqual(
+            [(row[1], row[-1]) for row in exp_rows[1:]], [("2025-12-31", "2"), ("2026-01-15", "1")]
+        )
+        self.assertEqual(
+            [(row[1], row[-1]) for row in inc_rows[1:]], [("2025-12-05", "2"), ("2026-02-01", "1")]
+        )
         private_dates = {row[1] for row in private_rows[1:]}
         self.assertIn("2025-12-20", private_dates)
         self.assertIn("2026-02-20", private_dates)

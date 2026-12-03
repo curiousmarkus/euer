@@ -2,7 +2,7 @@
 
 ## Status
 
-Offen
+Implementiert
 
 ## Ziel
 
@@ -114,14 +114,21 @@ Regeln:
 Die Seite beginnt mit einer kompakten Pruefuebersicht, weil der Bericht vor
 allem der Kontrolle vor Einreichung beim Finanzamt dient.
 
-Reihenfolge:
+Reihenfolge des freigegebenen Jahresüberblicks:
 
-1. Berichtskopf mit Zeitraum, Steuermodus, Erzeugungszeitpunkt und Datenbankpfad
-2. Summary-/EÜR-Kopfzahlen
-3. UStVA-Arbeitsbericht fuer denselben Zeitraum, soweit aus Spec 012 ableitbar
-4. zentrale Warnungen und offene Pruefpunkte
-5. chronologische Detailansicht aller relevanten Buchungen
+1. Offizielles euer-Logo, Zeitraum, Steuermodus und optionaler Unternehmensname
+2. EÜR-Kopfzahlen und Monatsdiagramm für Zahlbeträge mit Werten bei Hover, Fokus und Klick
+3. Ausgaben und Einnahmen nach Kategorie
+4. Kompakte UStVA-Jahresübersicht und Privatvorgänge
+5. Standardmäßig eingeklappte ELSTER-Werte für die Anlage EÜR und die UStVA
+6. Prüfpunkte und filterbare chronologische Buchungsliste
+7. Erzeugungsdatum in der Fußzeile
 
+Die Anlage EÜR nutzt die Beträge der EÜR-Zusammenfassung und die für das
+Formularjahr geprüften Zeilen. Eine Kennzahl wird angezeigt, wenn sie für
+das Jahr hinterlegt ist. Beträge ohne Formularzuordnung bleiben als solche
+sichtbar. Im UStVA-Teil der ELSTER-Werte wählt der Nutzer einen Monat oder ein
+Quartal. Die Jahresübersicht dient der Orientierung.
 Die Detailansicht bleibt der Nachweis fuer die Kopfzahlen. Jede aggregierte
 Zahl muss entweder auf bestehende Services zurueckgehen oder aus dem
 Report-Modell nachvollziehbar sein.
@@ -138,8 +145,9 @@ Sortierbasis:
 3. sonst Datum des Privattransfers
 4. Buchungs-ID als stabile Zweitsortierung
 
-Eintraege ohne Wertstellungsdatum muessen sichtbar bleiben und duerfen nicht
-stillschweigend aus der Pruefansicht verschwinden.
+Buchungen ohne Wertstellung bleiben über ihr Rechnungsdatum sichtbar. Die
+Detailansicht beginnt mit den neuesten Datensätzen. Die Sortieroption erlaubt
+auch die umgekehrte Reihenfolge.
 
 ### D4: Read-only und CLI-Korrekturpfad
 
@@ -219,8 +227,7 @@ euer report --year 2026 --output exports/
 
 Regeln:
 
-- der Command darf die bestehende HTML-Datei fuer denselben Zeitraum
-  ueberschreiben
+- `--force` gibt das Ersetzen eines bestehenden Berichts ausdrücklich frei
 - der Bericht zeigt einen Erzeugungszeitpunkt, damit Nutzer:innen erkennen, ob
   sie eine alte Datei betrachten
 - optional darf im HTML ein sichtbarer Hinweis stehen:
@@ -268,7 +275,11 @@ Regeln:
 - `--output` ist ein Verzeichnis; Default ist `exports.directory` aus Config
   oder `exports/`
 - Dateiname z.B. `Pruefbericht_2026.html`
-- eine bestehende Datei fuer denselben Zeitraum wird ueberschrieben
+- Bestehende Berichte blockieren die Ausgabe. `--force` ersetzt die Zieldatei
+  nach vollständiger Erzeugung atomar, entsprechend Spec 016.
+- `--company NAME` ist ein optionaler Anzeigetext. Der Agent übernimmt den
+  bestätigten Namen aus dem Mandanten-Dossier. Eine leere Angabe blendet den
+  Namen aus. Der Text wird im HTML escaped und nur in diesem Bericht verwendet.
 - Ausgabe meldet den erzeugten Pfad
 
 ### A2: Gemeinsames Report-Modell im Service Layer
@@ -394,8 +405,7 @@ Pflichten:
 Mindestens zu testen:
 
 - `euer report --year YYYY` erzeugt eine HTML-Datei
-- vorhandene HTML-Datei fuer denselben Zeitraum wird durch erneuten CLI-Aufruf
-  ueberschrieben
+- vorhandene HTML-Datei bleibt ohne `--force` erhalten und wird mit `--force` ersetzt
 - HTML enthaelt Summary- und UStVA-Bereiche vor der Detailansicht
 - HTML enthaelt chronologisch sortierte Einnahmen, Ausgaben und Privatvorgaenge
 - fehlende Belege und fehlende Wertstellungsdaten werden markiert
@@ -422,13 +432,11 @@ Mindestens zu testen:
 
 ## Offene Fragen
 
-- Soll die erste Version nur ein Jahresfilter sein oder auch `--month` und
-  `--quarter` analog zu `vat-report` anbieten?
+- Der CLI-Befehl nimmt das Berichtsjahr entgegen. Monat und Quartal für die
+  UStVA sowie der Buchungsmonat lassen sich im HTML wählen.
 - Soll der Bericht automatisch im Browser geoeffnet werden koennen, z.B.
   `--open`, oder bleibt das aus Sicherheits- und Plattformgruenden ausserhalb
   des MVP?
-- Soll der UStVA-Bereich im HTML-Bericht nur den Jahresbericht zeigen oder
-  zusaetzlich Quartals-/Monatsabschnitte anbieten?
 - Wie stark sollen CLI-Korrekturhinweise generiert werden, ohne eine zweite
   Regel-Engine fuer Reparaturvorschlaege zu bauen?
 
@@ -441,3 +449,14 @@ Mindestens zu testen:
 - Spec 011: Reverse-Charge-Typ
 - Spec 012: `vat-report`
 - Spec 013: Belegordner Jahr zuerst
+
+
+## Abnahme
+
+| Fall | Nachweis |
+|---|---|
+| Jahr, Unternehmensname, gebuchte Zahlbeträge, EÜR- und UStVA-Felder | `tests/test_cli_review_report.py` |
+| Unbezahlte, gelöschte und direkt private Vorgänge, lokale Belegverweise | `tests/test_cli_review_report.py` |
+| Nur lesender Zugriff und sicher eingebettete Buchungstexte | `tests/test_cli_review_report.py` |
+| Ausgabeverzeichnis, Überschreibschutz und leeres Jahr | `tests/test_cli_review_report.py` |
+| Monatsanzeige bei Hover/Klick, ELSTER-Auswahl, Suche nach Buchungs-ID | Lokaler Browser-Smoke-Test |

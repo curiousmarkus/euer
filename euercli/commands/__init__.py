@@ -33,6 +33,7 @@ from .private_summary import cmd_private_summary
 from .query import cmd_query
 from .receipt import cmd_receipt_check, cmd_receipt_open, cmd_receipt_unbooked
 from .reconcile import cmd_reconcile_account, cmd_reconcile_private
+from .report import cmd_report
 from .restore import cmd_restore
 from .setup import cmd_setup
 from .summary import cmd_summary
@@ -81,6 +82,7 @@ __all__ = [
     "cmd_receipt_check",
     "cmd_receipt_open",
     "cmd_receipt_unbooked",
+    "cmd_report",
     "cmd_restore",
     "cmd_setup",
     "cmd_summary",

@@ -46,7 +46,7 @@ Ersteinrichtung (interaktiv oder --set KEY VALUE)
 |---|---|
 | `--set` | Setzt einen Config-Wert direkt (z.B. tax.mode small_business) |
 
-**Beispiel:** `euer setup --set skill.version "1.6.0"`
+**Beispiel:** `euer setup --set skill.version "1.7.0"`
 
 ### euer import
 
@@ -888,6 +888,10 @@ Ausgabeverzeichnis gewählt; für einen bestimmten Lauf immer PFAD angeben.
 Ohne `--year` werden alle Jahre exportiert; Standardformat ist CSV, XLSX
 benötigt `openpyxl`. Der Export schreibt Ausgaben, Einnahmen, direkte
 Privatvorgänge und aus privat bezahlten Ausgaben abgeleitete Sacheinlagen.
+Die Ausgaben- und Einnahmendateien enthalten in CSV und XLSX als letzte Spalte
+die `Buchungs-ID` aus der Buchungsliste. Zusammen mit dem Dateinamen lässt sich
+damit beispielsweise „Ausgabe #57“ zuordnen. Beim CSV-Import erhalten neu
+angelegte Buchungen ihre IDs aus der Zieldatenbank.
 Vorhandene Zieldateien blockieren den Standardexport; `--force` überschreibt sie
 erst nach Prüfung des Zielordners. Gelöschte Buchungen bleiben ausgeschlossen.
 
@@ -907,6 +911,33 @@ ungültige Prüfdaten und nicht lesbare Dateien führen zu Exit-Code 1. Die Prü
 belegt weder steuerliche Richtigkeit noch Vollständigkeit der Buchhaltung;
 Dateien und Manifest können gemeinsam geändert oder gelöscht werden. Ein Export ist
 weder vollständiges SQLite-Backup noch rechtlich revisionssicheres Archiv.
+
+### euer report
+
+Erzeugt einen lokalen HTML-Prüfbericht mit Jahresübersicht, Monatsdiagramm,
+ELSTER-Werten, Prüfhinweisen und durchsuchbaren Buchungen. Die HTML-Datei
+enthält den für den Bericht gelesenen Datenstand und öffnet sich offline im Browser.
+
+**Syntax:** `euer report --year YEAR [--format html] [--output OUTPUT] [--company NAME] [--force]`
+
+**Voraussetzung:** Passende Skill-Bestätigung und eine vorhandene Datenbank.
+**Ausgabe:** Pfad zu `Pruefbericht_YYYY.html` bei Exit-Code 0.
+
+| Argument | Bedeutung |
+|---|---|
+| `--year` | Berichtsjahr |
+| `--format` | Ausgabeformat (`html`) |
+| `--output` | Zielverzeichnis (Config `exports.directory` oder `./exports`) |
+| `--company` | Bestätigter Unternehmensname aus dem Mandanten-Dossier. Eine leere Angabe blendet den Namen aus. |
+| `--force` | Bestehende Berichtsdatei ausdrücklich ersetzen |
+
+**Beispiel:** `euer report --year 2026 --company "Beispielunternehmen"`
+
+Der Abschnitt **ELSTER-Werte** zeigt die für das Formularjahr hinterlegten
+EÜR-Zeilen und Kennzahlen. Wähle dort den Voranmeldungsmonat oder das Quartal
+für die UStVA-Werte. Die Jahresübersicht dient der Kontrolle. Die Beträge beruhen
+auf den erfassten Buchungen. Für einen aktualisierten Datenstand den Befehl
+erneut ausführen und ein neues Ziel wählen oder `--force` angeben.
 
 ### euer summary
 

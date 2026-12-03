@@ -431,8 +431,16 @@ euer receipt check --year 2026
 euer receipt unbooked --year 2026 --format json
 euer summary --year 2026 --include-private
 euer private-summary --year 2026
+euer report --year 2026 --company "Beispielunternehmen"
 euer export --year 2026 --format csv --versioned
 ```
+
+Öffne den Pfad, den `euer report` ausgibt, lokal im Browser. Im Jahresüberblick
+kannst du Monatswerte direkt am Diagramm abrufen und Buchungen anhand ihrer IDs
+finden. Den ELSTER-Abschnitt klappst du für die Formularwerte auf.
+
+Über die Spalte `Buchungs-ID` findest du in CSV und Excel die Buchungen wieder,
+auf die sich dein Agent bezieht, etwa „Ausgabe #57“ in der Ausgabendatei.
 
 `--versioned` legt einen dedizierten, zeitgestempelten Ordner mit `manifest.json`
 an, der die SHA-256-Prüfsummen der Exportdateien sowie den DB-Snapshot-Hash
@@ -541,7 +549,7 @@ Datensätze werden im Preflight-Report angezeigt (auch via `--dry-run`).
 | CSV-/JSONL-Import | Bankformate müssen zuerst normalisiert werden; kein automatischer Bankabruf |
 | `incomplete list` und `receipt check` | Erfassen fehlende Felder bzw. fehlende Dateien zu Buchungen; kein vollständiger Kontoabgleich |
 | Belegpfade zu vorhandenen Buchungen prüfen | Nicht eingebuchte Dateien erkennen: [Spec 017](../specs/017-nicht-eingebuchte-belege.md), offen |
-| Terminalauswertungen und CSV-/XLSX-Exporte | Kollisionsschutz vor Dateiverlust; HTML-Prüfbericht: [Spec 014](../specs/014-html-pruefbericht.md), offen |
+| Terminalauswertungen, CSV-/XLSX-Exporte und [HTML-Prüfbericht](../specs/014-html-pruefbericht.md) | Kollisionsschutz vor Dateiverlust |
 | Sichere Migrationen mit SQLite-Backup | Automatisches Online-Backup und Preflight-Reporting in `euer init` |
 | UStVA-Arbeitsbericht und EÜR-Zusammenfassung | Fachliche Abschlussprüfung, Fristenorganisation und ELSTER-Abgabe erfolgen außerhalb der CLI |
 

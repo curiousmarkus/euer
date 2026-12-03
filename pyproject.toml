@@ -49,6 +49,9 @@ version = {attr = "euercli.VERSION"}
 [tool.setuptools]
 packages = ["euercli", "euercli.commands", "euercli.services"]
 
+[tool.setuptools.package-data]
+euercli = ["assets/report/*.html", "assets/report/*.css", "assets/report/*.js", "assets/report/*.svg"]
+
 [tool.ruff]
 extend-exclude = ["*.md"]
 line-length = 100

@@ -1,8 +1,8 @@
 ---
 name: euer-buchhaltung
-description: "Nutze diesen Skill für deutsche EÜR-Buchhaltung mit euer: Rechnungen und Belege buchen, Kontoauszüge einlesen und abgleichen, Einnahmen, Ausgaben und Privatvorgänge erfassen, Buchungen korrigieren, Belege prüfen, EÜR und UStVA auswerten oder die Buchhaltung einrichten. Gilt auch für allgemeine Agenten ohne separate Agenten-Rolle."
+description: "Nutze diesen Skill für deutsche EÜR-Buchhaltung mit euer: Rechnungen und Belege buchen, Kontoauszüge einlesen und abgleichen, Einnahmen, Ausgaben und Privatvorgänge erfassen, Buchungen korrigieren, Belege prüfen, EÜR und UStVA auswerten, HTML-Prüfberichte erstellen oder die Buchhaltung einrichten. Gilt auch für allgemeine Agenten ohne separate Agenten-Rolle."
 metadata:
-  version: "1.6.0"
+  version: "1.7.0"
 ---
 
 # EÜR Buchhaltung
@@ -24,7 +24,7 @@ gehören in das persönliche Mandanten-Dossier (`AGENTS.md`), nicht in den Skill
 
 Nach einem Update lies die neue `SKILL.md` und benötigte Referenzen oder beginne
 eine neue Sitzung. Bestätige **erst danach** die Version aus deiner tatsächlich
-geladenen `SKILL.md` mit `euer setup --set skill.version "1.6.0"`.
+geladenen `SKILL.md` mit `euer setup --set skill.version "1.7.0"`.
 Die Bestätigung ist eine Selbstauskunft. Bei fehlenden Update-Rechten informiere
 den Nutzer; `--ignore-skill-version` ermöglicht einen einzelnen CLI-Aufruf.
 
@@ -124,6 +124,10 @@ und dürfen **nicht** über `add expense --vehicle-type custom` ersatzweise in
 `Fahrtkosten (Nutzungseinlage)` gebucht werden.
 
 ### Exporte prüfen und weitergeben
+
+Erzeuge für eine visuelle Jahresprüfung den [HTML-Prüfbericht](references/cli_reference.md#euer-report).
+Übergib den bestätigten Unternehmensnamen aus dem Mandanten-Dossier mit
+`--company` und gib nach erfolgreichem Lauf den lokalen Dateipfad zurück.
 
 Für getrennt aufbewahrte Exportläufe nutze `euer export --year YYYY --versioned`
 und prüfe anschließend den ausgegebenen Ordner mit `euer export --verify PFAD`.

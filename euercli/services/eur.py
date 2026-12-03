@@ -14,6 +14,7 @@ class EurField:
     source: str
     verification_status: str
     elster_source: str | None = None
+    kennzahl: int | None = None
 
 
 BMF_2025 = (
@@ -34,8 +35,10 @@ def _fields(
     lines: dict[str, tuple[int, str]],
     *,
     elster_verified_keys: set[str] | None = None,
+    kennzahlen: dict[str, int] | None = None,
 ) -> dict[str, EurField]:
     elster_verified_keys = elster_verified_keys or set()
+    kennzahlen = kennzahlen or {}
     return {
         key: EurField(
             year,
@@ -45,6 +48,7 @@ def _fields(
             source,
             "elster_verified" if key in elster_verified_keys else status,
             ELSTER_HELP_2025 if key in elster_verified_keys else None,
+            kennzahlen.get(key),
         )
         for key, (line, label) in lines.items()
     }
@@ -139,6 +143,38 @@ FORM_FIELDS: dict[int, dict[str, EurField]] = {
             "other_private_withdrawals": (21, "Sonstige Sach-, Nutzungs- und Leistungsentnahmen"),
             "private_withdrawals": (107, "Privatentnahmen"),
             "private_deposits": (108, "Privateinlagen"),
+        },
+        kennzahlen={
+            "small_business_income": 111,
+            "small_business_non_taxable_subset": 119,
+            "taxable_business_income": 112,
+            "tax_free_income": 103,
+            "vat_collected": 140,
+            "vat_refund": 141,
+            "asset_disposal": 102,
+            "private_vehicle_use": 106,
+            "other_private_withdrawals": 108,
+            "goods_materials": 100,
+            "external_services": 110,
+            "low_value_assets": 132,
+            "telecommunications": 280,
+            "travel_accommodation": 221,
+            "training": 281,
+            "tax_advice": 194,
+            "insurance_fees": 223,
+            "computer_costs": 228,
+            "work_equipment": 229,
+            "advertising": 224,
+            "input_vat": 185,
+            "vat_paid": 186,
+            "other_operating_expenses": 183,
+            "entertainment_non_deductible": 165,
+            "entertainment_deductible": 175,
+            "meal_allowance": 171,
+            "vehicle_use_contribution": 147,
+            "commute_allowance": 176,
+            "private_withdrawals": 122,
+            "private_deposits": 123,
         },
     ),
 }

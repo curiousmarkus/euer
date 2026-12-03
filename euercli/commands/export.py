@@ -267,7 +267,7 @@ def _cmd_export(args):
 
         # Ausgaben laden
         expenses = conn.execute(
-            f"""SELECT e.receipt_name, e.payment_date, e.invoice_date, e.invoice_number, e.vendor,
+            f"""SELECT e.id, e.receipt_name, e.payment_date, e.invoice_date, e.invoice_number, e.vendor,
                       c.name as category, c.eur_key,
                       e.amount_eur, e.account, e.ledger_account, e.foreign_amount, e.notes,
                       e.rc_type, e.vat_input, e.vat_output, e.vat_rate, e.vat_code,
@@ -451,6 +451,7 @@ def _cmd_export(args):
                         "Entfernungspauschale Satz",
                         "Fortbewegungsart",
                         "Pendelstrecke",
+                        "Buchungs-ID",
                     ]
                 )
                 for r in expenses:
@@ -494,6 +495,7 @@ def _cmd_export(args):
                             else "",
                             r["commute_mode"] or "",
                             r["commute_route"] or "",
+                            r["id"],
                         ]
                     )
 
@@ -519,6 +521,7 @@ def _cmd_export(args):
                         "Steuerklasse",
                         "is_private_received",
                         "private_classification",
+                        "Buchungs-ID",
                     ]
                 )
                 for r in income:
@@ -542,6 +545,7 @@ def _cmd_export(args):
                             r["vat_code"] or "",
                             "1" if r["is_private_received"] else "0",
                             r["private_classification"] or "none",
+                            r["id"],
                         ]
                     )
 
@@ -690,6 +694,7 @@ def _cmd_export(args):
                     "Entfernungspauschale Satz",
                     "Fortbewegungsart",
                     "Pendelstrecke",
+                    "Buchungs-ID",
                 ]
             )
             for r in expenses:
@@ -728,6 +733,7 @@ def _cmd_export(args):
                         r["commute_rate_per_km"],
                         r["commute_mode"] or "",
                         r["commute_route"] or "",
+                        r["id"],
                     ]
                 )
             wb.save(exp_tmp)
@@ -756,6 +762,7 @@ def _cmd_export(args):
                     "Steuerklasse",
                     "is_private_received",
                     "private_classification",
+                    "Buchungs-ID",
                 ]
             )
             for r in income:
@@ -779,6 +786,7 @@ def _cmd_export(args):
                         r["vat_code"] or "",
                         1 if r["is_private_received"] else 0,
                         r["private_classification"] or "none",
+                        r["id"],
                     ]
                 )
             wb.save(inc_tmp)

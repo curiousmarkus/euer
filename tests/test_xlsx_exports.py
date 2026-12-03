@@ -101,6 +101,8 @@ class XlsxExportTestCase(unittest.TestCase):
         self.assertEqual(expense_sheet.cell(1, 5).value, "Lieferant")
         self.assertEqual(expense_sheet.cell(2, 5).value, "Bürobedarf GmbH")
         self.assertEqual(expense_sheet.cell(2, 7).value, -119)
+        self.assertEqual(expense_sheet.cell(1, expense_sheet.max_column).value, "Buchungs-ID")
+        self.assertEqual(expense_sheet.cell(2, expense_sheet.max_column).value, 1)
         expense_workbook.close()
 
         income_workbook = openpyxl.load_workbook(output_dir / "EÜR_2026_Einnahmen.xlsx")
@@ -109,6 +111,8 @@ class XlsxExportTestCase(unittest.TestCase):
         self.assertEqual(income_sheet.cell(1, 5).value, "Quelle")
         self.assertEqual(income_sheet.cell(2, 5).value, "Kunde GmbH")
         self.assertEqual(income_sheet.cell(2, 7).value, 1190)
+        self.assertEqual(income_sheet.cell(1, income_sheet.max_column).value, "Buchungs-ID")
+        self.assertEqual(income_sheet.cell(2, income_sheet.max_column).value, 1)
         income_workbook.close()
 
         private_workbook = openpyxl.load_workbook(output_dir / "EÜR_2026_Privatvorgaenge.xlsx")

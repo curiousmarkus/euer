@@ -93,6 +93,7 @@ Der Agent nutzt dafür die CLI:
    Buchungszuordnung; vor einer Neubuchung prüft er bestehende Vorgänge.
 4. Mit `euer summary --year 2026` zeigt er dir die Jahresübersicht. Bei Bedarf
    erstellt `euer vat-report --year 2026` einen UStVA-Arbeitsbericht.
+5. Mit `euer report --year 2026` erstellt er einen lokalen HTML-Prüfbericht mit Monatswerten, ELSTER-Feldern und durchsuchbaren Buchungen.
 
 ### Vor der steuerlichen Abgabe
 

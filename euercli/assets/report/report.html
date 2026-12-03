@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${script_hash}'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>EÜR-Prüfbericht ${year}</title>
+<style>${styles}</style>
+</head>
+<body>
+<div id="app"></div>
+<noscript>Aktiviere JavaScript in deinem Browser, um den lokalen Bericht anzuzeigen.</noscript>
+<script id="data" type="application/json">${payload}</script>
+<script>${script}</script>
+</body>
+</html>
