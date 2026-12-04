@@ -8,7 +8,7 @@ Für Installationen ab 0.8.1 ergänzen sie die normale Update-Sequenz aus der
 pipx upgrade euer
 euer doctor
 # Skill vollständig aus dem Bundle-Pfad installieren und neu laden
-euer setup --set skill.version "1.5.0"
+euer setup --set skill.version "1.7.0"
 euer init
 euer incomplete list
 euer summary --year 2026
@@ -39,20 +39,23 @@ Agenten-Adapter und Mandanten-Dossier direkt im Versionsabschnitt unter
 „Agenten-Dateien“. Die wiederkehrende Prozedur beschreibt der
 [Installationsreferenz](skills/euer-buchhaltung/references/installation_and_setup.md#agenten-dateien-aktualisieren).
 
-## Unveröffentlicht
+## 0.19.0
 
-- **Buchungs-ID im Export:** `euer export` schreibt die IDs von Ausgaben und
-  Einnahmen in die letzte Spalte der CSV- und Excel-Dateien. Nach dem Update
-  kannst du mit `euer export --year YYYY --versioned` einen neuen Exportlauf
-  für deine bestehenden Buchungen erzeugen. Das Update genügt für bestehende
-  Datenbanken und Konfigurationen.
+- **Buchungs-ID in Exporten:** `euer export` schreibt die IDs von Ausgaben und
+  Einnahmen in die letzte Spalte der CSV- und Excel-Dateien. Erzeuge nach dem
+  Update mit `euer export --year YYYY --versioned` einen neuen Exportlauf, wenn
+  du die Buchungs-IDs in deinen Exporten benötigst. Bereits erzeugte Exportdateien
+  bleiben unverändert.
 
-- **Lokaler HTML-Prüfbericht:** `euer report --year YYYY` erzeugt eine
-  Browserdatei mit dem Jahresüberblick, Monatswerten, Prüfhinweisen,
-  filterbaren Buchungen und einem ELSTER-Abschnitt für EÜR und UStVA.
-  Der Agent kann den Unternehmensnamen aus dem Mandanten-Dossier mit
-  `--company` übergeben. Bestehende Berichtsdateien lassen sich mit
-  `--force` ausdrücklich ersetzen. Das Update genügt für bestehende Datenbanken.
+- **Lokaler HTML-Prüfbericht (Spec 014):** `euer report --year YYYY` erzeugt
+  einen eigenständigen Jahresbericht als HTML-Datei mit EÜR- und UStVA-Werten,
+  Monatsübersicht, Prüfpunkten und chronologischen Buchungen. Die Buchungsliste
+  lässt sich im Browser filtern und sortieren. Der Agent kann den Unternehmensnamen
+  mit `--company` übergeben. Bestehende Berichtsdateien werden nur mit `--force`
+  ersetzt; nach CLI-Korrekturen muss der Bericht erneut erzeugt werden.
+
+**Upgrade.** Für bestehende Datenbanken und Konfigurationen ist keine Migration
+erforderlich. Bestehende Export- und Berichtsdateien bleiben unverändert.
 
 **Agenten-Dateien.** Das Skill-Bundle 1.7.0 aus dem von `euer doctor`
 genannten Pfad vollständig installieren und neu laden. Anschließend den
