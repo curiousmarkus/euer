@@ -110,7 +110,9 @@ class ReviewReportTestCase(BaseCLITestCase):
         for month_idx in range(1, 13):
             self.assertIn(f'data-chart-month="{month_idx}"', static_html)
         # Alle Buchungen erscheinen im statischen Body in neuester Reihenfolge zuerst.
-        positions = [static_html.index(name) for name in ("Einlage", "Kunde", "Offene Rechnung", "Leistung")]
+        positions = [
+            static_html.index(name) for name in ("Einlage", "Kunde", "Offene Rechnung", "Leistung")
+        ]
         self.assertEqual(positions, sorted(positions))
 
         # Contract-Prüfung: Jede von report.js referenzierte Element-ID existiert im statischen DOM.
@@ -139,7 +141,9 @@ class ReviewReportTestCase(BaseCLITestCase):
             "page-next",
         )
         for element_id in required_ids:
-            self.assertIn(f'id="{element_id}"', html, f"Fehlende DOM-ID für report.js: #{element_id}")
+            self.assertIn(
+                f'id="{element_id}"', html, f"Fehlende DOM-ID für report.js: #{element_id}"
+            )
 
     def test_report_escapes_text_and_only_replaces_file_with_force(self):
         injection = "</script><script>window.injected=true</script>"
@@ -154,7 +158,9 @@ class ReviewReportTestCase(BaseCLITestCase):
         self.assertNotIn(injection, html)
         self.assertNotIn(note_injection, html)
         static_html = self.strip_scripts(html)
-        self.assertIn("&lt;/script&gt;&lt;script&gt;window.injected=true&lt;/script&gt;", static_html)
+        self.assertIn(
+            "&lt;/script&gt;&lt;script&gt;window.injected=true&lt;/script&gt;", static_html
+        )
         self.assertIn("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;", static_html)
         self.assertEqual(payload["company"], injection)
         self.assertEqual(payload["entries"][0]["party"], injection)

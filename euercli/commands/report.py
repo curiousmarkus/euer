@@ -207,7 +207,7 @@ def _render_month_chart(months: list[dict], *, month_now: int) -> str:
             f'<button type="button" class="month{current_cls}" data-chart-month="{index + 1}" '
             f'aria-pressed="false" aria-label="{_esc(title)}" title="{_esc(title)}">'
             f'<span class="bars" aria-hidden="true">'
-            f'{bar(month["income"], "income")}{bar(-month["expense"], "expense")}'
+            f"{bar(month['income'], 'income')}{bar(-month['expense'], 'expense')}"
             f'</span><span class="month-label">{SHORT_MONTHS[index]}</span></button>'
         )
 
@@ -220,10 +220,14 @@ def _render_month_chart(months: list[dict], *, month_now: int) -> str:
     )
 
 
-def _render_category_chart(categories: dict[str, tuple[int, int]], *, kind: str, max_count: int = 5) -> str:
+def _render_category_chart(
+    categories: dict[str, tuple[int, int]], *, kind: str, max_count: int = 5
+) -> str:
     sorted_items = sorted(categories.items(), key=lambda item: abs(item[1][0]), reverse=True)
     if not sorted_items:
-        return '<div class="category-list"><p class="muted small">Keine erfassten Beträge.</p></div>'
+        return (
+            '<div class="category-list"><p class="muted small">Keine erfassten Beträge.</p></div>'
+        )
     max_amount = max(1, *(abs(item[1][0]) for item in sorted_items))
 
     def render_item(name: str, amount: int, count: int) -> str:
@@ -240,7 +244,9 @@ def _render_category_chart(categories: dict[str, tuple[int, int]], *, kind: str,
             f'<i class="{_esc(kind)}" style="width:{width:g}%"></i></span></button>'
         )
 
-    visible = "".join(render_item(name, amount, count) for name, (amount, count) in sorted_items[:max_count])
+    visible = "".join(
+        render_item(name, amount, count) for name, (amount, count) in sorted_items[:max_count]
+    )
     overflow = ""
     if len(sorted_items) > max_count:
         extra = "".join(
@@ -260,7 +266,7 @@ def _render_vat_table(lines: list[dict]) -> str:
         body = '<tr><td colspan="4" class="muted">Keine erfassten UStVA-Werte.</td></tr>'
     else:
         body = "".join(
-            f'<tr><td>{_esc(line["id"])}</td><td>{_esc(line["name"])}</td>'
+            f"<tr><td>{_esc(line['id'])}</td><td>{_esc(line['name'])}</td>"
             f'<td class="money">{_esc(_format_whole_eur(line["basis"]))}</td>'
             f'<td class="money">{_esc(_format_eur(line["amount"]))}</td></tr>'
             for line in filtered
@@ -278,9 +284,9 @@ def _render_elster_section(data: dict) -> str:
     eur_values = data["eurValues"]
     if eur_values:
         fields = "".join(
-            f'<tr><td>{_esc("—" if row["line"] is None else row["line"])}</td>'
-            f'<td>{_esc("—" if row["kz"] is None else row["kz"])}</td>'
-            f'<td>{_esc(row["name"])}</td>'
+            f"<tr><td>{_esc('—' if row['line'] is None else row['line'])}</td>"
+            f"<td>{_esc('—' if row['kz'] is None else row['kz'])}</td>"
+            f"<td>{_esc(row['name'])}</td>"
             f'<td class="money">{_esc(_format_eur(row["amount"]))}</td></tr>'
             for row in eur_values
         )
@@ -315,7 +321,7 @@ def _render_elster_section(data: dict) -> str:
     vat_warnings = data["vatWarnings"]
     static_vat_note = (
         f'<p class="small muted">{vat_warnings} '
-        f'{"UStVA-Hinweis" if vat_warnings == 1 else "UStVA-Hinweise"} im Berichtsjahr.</p>'
+        f"{'UStVA-Hinweis' if vat_warnings == 1 else 'UStVA-Hinweise'} im Berichtsjahr.</p>"
         if vat_warnings
         else ""
     )
@@ -323,11 +329,11 @@ def _render_elster_section(data: dict) -> str:
     return (
         '<section class="block" id="elster"><details class="elster-details">'
         '<summary><span><span class="elster-heading">ELSTER-Werte</span>'
-        '<small>Anlage EÜR und Umsatzsteuer-Voranmeldung</small></span>'
+        "<small>Anlage EÜR und Umsatzsteuer-Voranmeldung</small></span>"
         '<i class="chevron" aria-hidden="true"></i></summary>'
         f'<div class="elster-content"><section class="elster-section"><h3>Anlage EÜR {year}</h3>'
         '<p class="small muted">Beträge aus den erfassten Buchungen. Geprüfte Formularzuordnungen '
-        f'sind mit Zeile und verfügbarer Kennzahl angegeben.</p>{partial_note}'
+        f"sind mit Zeile und verfügbarer Kennzahl angegeben.</p>{partial_note}"
         '<div class="table-scroll"><table class="elster-table"><thead><tr>'
         '<th>Zeile</th><th>KZ</th><th>Formularfeld</th><th class="money">Betrag</th>'
         f"</tr></thead><tbody>{fields}</tbody></table></div></section>"
@@ -343,7 +349,7 @@ def _render_elster_section(data: dict) -> str:
         f'<section class="elster-section no-js-only">'
         f"<h3>Umsatzsteuer-Voranmeldung {year} (Jahresübersicht)</h3>"
         '<p class="small muted">Statische Jahreswerte. Für einzelne Quartale oder Monate '
-        f'diese Datei im Browser öffnen.</p>{static_vat_note}{_render_vat_table(data["vat"])}</section>'
+        f"diese Datei im Browser öffnen.</p>{static_vat_note}{_render_vat_table(data['vat'])}</section>"
         f'<p class="small muted elster-sources">{sources_html}</p></div></details></section>'
     )
 
@@ -361,7 +367,7 @@ def _render_static_booking_row(row: dict) -> str:
     if link and str(link).startswith("file:///"):
         receipt_html = (
             f'<a href="{_esc(link)}" target="_blank" rel="noopener noreferrer">'
-            f'{_esc(row.get("receipt"))}</a><span>{_esc(row.get("receiptPath"))}</span>'
+            f"{_esc(row.get('receipt'))}</a><span>{_esc(row.get('receiptPath'))}</span>"
         )
     else:
         receipt_html = _esc(row.get("receipt") or "—")
@@ -413,7 +419,7 @@ def _render_static_booking_row(row: dict) -> str:
         f'<td><details class="row-details"><summary>{_esc(row.get("party"))}</summary>'
         f'<div class="detail-content"><div class="detail-grid">{facts_html}</div>'
         f"{warnings_detail}{vat_details}{notes_html}</div></details>{private_badge}</td>"
-        f'<td>{_esc(row.get("category") or "—")}</td>'
+        f"<td>{_esc(row.get('category') or '—')}</td>"
         f"<td>{warning_cell}</td>"
         f'<td class="money">{_esc(_format_cents(row.get("amount")))}</td></tr>'
     )
@@ -441,9 +447,7 @@ def _render_report_body(data: dict, *, logo_data_uri: str) -> str:
 
     private_data = data["private"]
     flagged_count = sum(1 for row in data["entries"] if row["warnings"])
-    flagged_label = (
-        f"{flagged_count} {'Buchung mit Hinweis' if flagged_count == 1 else 'Buchungen mit Hinweis'}"
-    )
+    flagged_label = f"{flagged_count} {'Buchung mit Hinweis' if flagged_count == 1 else 'Buchungen mit Hinweis'}"
     flagged_links = (
         '<button class="jump js-only" type="button" data-status="open">Zur gefilterten Buchungsliste</button>'
         '<a class="jump no-js-only" href="#buchungen">Zur Buchungsliste</a>'
@@ -473,31 +477,31 @@ def _render_report_body(data: dict, *, logo_data_uri: str) -> str:
         f'<span class="kicker">Jahresüberblick</span><h1>EÜR {year}</h1>{company_html}'
         f'<p class="header-meta">Januar–Dezember {year} · {_esc(data["mode"])}</p></div>'
         f'<div class="accounting-result"><span class="small muted">{summary_label}</span>'
-        f'<strong>{_esc(_format_eur(data["summary"]["result"]))}</strong>'
+        f"<strong>{_esc(_format_eur(data['summary']['result']))}</strong>"
         '<div class="substats">'
-        f'<div><span>Einnahmen laut EÜR</span><strong>{_esc(_format_eur(data["summary"]["income"]))}</strong></div>'
-        f'<div><span>Ausgaben laut EÜR</span><strong>{_esc(_format_eur(data["summary"]["expense"]))}</strong></div>'
+        f"<div><span>Einnahmen laut EÜR</span><strong>{_esc(_format_eur(data['summary']['income']))}</strong></div>"
+        f"<div><span>Ausgaben laut EÜR</span><strong>{_esc(_format_eur(data['summary']['expense']))}</strong></div>"
         "</div></div></div></header>"
         '<main class="wrap">'
         '<section class="block"><div class="headline"><div>'
         "<h2>Monatliche Buchungsbeträge</h2><p>Nach Wertstellungsdatum · EUR</p></div>"
         '<div class="legend"><span><i class="income"></i>Einnahmen</span>'
         f'<span><i class="expense"></i>Ausgaben</span></div></div>'
-        f'{_render_month_chart(data["months"], month_now=data["monthNow"])}</section>'
+        f"{_render_month_chart(data['months'], month_now=data['monthNow'])}</section>"
         '<section class="block" id="kategorien">'
         '<div class="headline"><div><h2>Kategorien</h2><p>Erfasste Beträge nach Kategorie</p></div></div>'
         '<div class="amounts-grid">'
-        f'<div><h3>Ausgaben</h3>{_render_category_chart(data["categories"]["expense"], kind="expense")}</div>'
-        f'<div><h3>Einnahmen</h3>{_render_category_chart(data["categories"]["income"], kind="income")}</div>'
+        f"<div><h3>Ausgaben</h3>{_render_category_chart(data['categories']['expense'], kind='expense')}</div>"
+        f"<div><h3>Einnahmen</h3>{_render_category_chart(data['categories']['income'], kind='income')}</div>"
         "</div></section>"
         '<section class="block taxgrid" id="steuern"><div><h2>UStVA</h2>'
         f'<p class="small muted">Jahresübersicht {year}</p>'
         f'<div class="taxlead"><strong>{_esc(vat_lead_value)}</strong>'
         f'<span class="muted small">{_esc(vat_lead_label)}</span></div>{vat_warning_button}</div>'
         '<div><h3>Privatvorgänge</h3><div class="ruled">'
-        f'<div>Privateinlagen <strong>{_esc(_format_eur(private_data["deposits_total"]))}</strong></div>'
-        f'<div><span>Davon privat bezahlte Ausgaben</span><strong>{_esc(_format_eur(private_data["deposits_private_paid"]))}</strong></div>'
-        f'<div>Privatentnahmen <strong>{_esc(_format_eur(private_data["withdrawals_total"]))}</strong></div>'
+        f"<div>Privateinlagen <strong>{_esc(_format_eur(private_data['deposits_total']))}</strong></div>"
+        f"<div><span>Davon privat bezahlte Ausgaben</span><strong>{_esc(_format_eur(private_data['deposits_private_paid']))}</strong></div>"
+        f"<div>Privatentnahmen <strong>{_esc(_format_eur(private_data['withdrawals_total']))}</strong></div>"
         "</div>"
         '<p class="muted small js-only" style="margin-top:8px">'
         '<button type="button" class="jump" data-kind="private">Privatvorgänge anzeigen</button></p>'
@@ -535,7 +539,7 @@ def _render_report_body(data: dict, *, logo_data_uri: str) -> str:
         '<span id="page-label" class="small"></span>'
         '<button type="button" id="page-next" aria-label="Nächste Buchungsseite">→</button></div>'
         "</section>"
-        f'<footer>Erzeugt am {_esc(data["made"])}</footer></main></div>'
+        f"<footer>Erzeugt am {_esc(data['made'])}</footer></main></div>"
     )
 
 
