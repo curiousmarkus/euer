@@ -59,7 +59,8 @@ class ReviewReportTestCase(BaseCLITestCase):
         )
         target = configured_output / "Pruefbericht_2026.html"
         html, data = self.report_payload(target)
-        self.assertIn(str(target), result.stdout)
+        reported_target = Path(result.stdout.removeprefix("Prüfbericht erstellt: ").strip())
+        self.assertEqual(reported_target.resolve(), target.resolve())
         self.assertEqual(original_db_hash, sha256(self.db_path.read_bytes()).digest())
         self.assertEqual(data["company"], "Musterfirma")
         self.assertEqual(
