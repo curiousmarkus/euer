@@ -13,6 +13,9 @@ class ReviewReportTestCase(BaseCLITestCase):
         self.assertIsNotNone(match)
         return html, json.loads(match[1])
 
+    def strip_scripts(self, html: str) -> str:
+        return re.sub(r"<script\b[^>]*>.*?</script>", "", html, flags=re.S)
+
     def test_report_contains_yearly_and_period_values_without_writing_bookings(self):
         receipts = self.root / "belege"
         receipt = receipts / "2026" / "Ausgaben" / "Rechnung.pdf"
@@ -90,9 +93,58 @@ class ReviewReportTestCase(BaseCLITestCase):
         self.assertIn("script-src 'sha256-", html)
         self.assertIn("data:image/svg+xml;base64,", html)
 
+        # Progressive Enhancement: Das vorgerenderte HTML muss ohne <script> vollständig lesbar sein.
+        self.assertIn('<html lang="de" class="no-js">', html)
+        static_html = self.strip_scripts(html)
+        self.assertIn("EÜR 2026", static_html)
+        self.assertIn("Musterfirma", static_html)
+        self.assertIn("100,00\u00a0€", static_html)
+        self.assertIn("200,00\u00a0€", static_html)
+        self.assertIn("35,00\u00a0€", static_html)
+        self.assertIn("Arbeitsmittel", static_html)
+        self.assertIn("Privateinlagen", static_html)
+        self.assertIn("Wertstellung fehlt", static_html)
+        self.assertIn('<details class="row-details">', static_html)
+        self.assertIn(receipt.resolve().as_uri(), static_html)
+        self.assertIn("Statische Vorschau ohne JavaScript", static_html)
+        for month_idx in range(1, 13):
+            self.assertIn(f'data-chart-month="{month_idx}"', static_html)
+        # Alle Buchungen erscheinen im statischen Body in neuester Reihenfolge zuerst.
+        positions = [static_html.index(name) for name in ("Einlage", "Kunde", "Offene Rechnung", "Leistung")]
+        self.assertEqual(positions, sorted(positions))
+
+        # Contract-Prüfung: Jede von report.js referenzierte Element-ID existiert im statischen DOM.
+        required_ids = (
+            "app",
+            "data",
+            "month-popup",
+            "elster-period",
+            "elster-vat",
+            "buchungen",
+            "query",
+            "month",
+            "type",
+            "status",
+            "category",
+            "account",
+            "ledger",
+            "rc",
+            "sort",
+            "matches",
+            "reset",
+            "screen-rows",
+            "print-rows",
+            "page-back",
+            "page-label",
+            "page-next",
+        )
+        for element_id in required_ids:
+            self.assertIn(f'id="{element_id}"', html, f"Fehlende DOM-ID für report.js: #{element_id}")
+
     def test_report_escapes_text_and_only_replaces_file_with_force(self):
         injection = "</script><script>window.injected=true</script>"
-        self.add_expense(vendor=injection).check_returncode()
+        note_injection = '<img src=x onerror="alert(1)">'
+        self.add_expense(vendor=injection, notes=note_injection).check_returncode()
         output = self.root / "one" / "two"
         command = ["report", "--year", "2026", "--output", str(output)]
         self.run_cli([*command, "--company", injection], check=True)
@@ -100,6 +152,10 @@ class ReviewReportTestCase(BaseCLITestCase):
         target = output / "Pruefbericht_2026.html"
         html, payload = self.report_payload(target)
         self.assertNotIn(injection, html)
+        self.assertNotIn(note_injection, html)
+        static_html = self.strip_scripts(html)
+        self.assertIn("&lt;/script&gt;&lt;script&gt;window.injected=true&lt;/script&gt;", static_html)
+        self.assertIn("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;", static_html)
         self.assertEqual(payload["company"], injection)
         self.assertEqual(payload["entries"][0]["party"], injection)
         result = self.run_cli([*command, "--company", "Neu"])
@@ -113,8 +169,11 @@ class ReviewReportTestCase(BaseCLITestCase):
     def test_report_without_data_or_form_mapping(self):
         output = self.root / "exports"
         self.run_cli(["report", "--year", "2027", "--output", str(output)], check=True)
-        _, payload = self.report_payload(output / "Pruefbericht_2027.html")
+        html, payload = self.report_payload(output / "Pruefbericht_2027.html")
+        static_html = self.strip_scripts(html)
         self.assertEqual(payload["company"], "")
         self.assertEqual(payload["entries"], [])
         self.assertEqual(payload["summary"]["result"], 0)
         self.assertIsNone(payload["eurSource"])
+        self.assertIn("Keine Buchungen erfasst.", static_html)
+        self.assertIn("Keine erfassten Beträge.", static_html)

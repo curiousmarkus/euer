@@ -126,8 +126,9 @@ footer {padding:19px 0 24px;color:var(--muted);font-size:11px}
   #buchungen {break-inside:auto}
   table {min-width:0!important}
   tr {break-inside:avoid}
-  .print-list {display:table-row-group!important}
-  .screen-list {display:none!important}
+  .js .print-list {display:table-row-group!important}
+  .js .screen-list {display:none!important}
+  .preview-note {display:none!important}
   .top,.block {border-color:#aaa}
   body {print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
@@ -172,3 +173,16 @@ footer {padding:19px 0 24px;color:var(--muted);font-size:11px}
 .extra-filters {color:var(--muted);font-size:12px}
 .extra-filters .toolbar {margin-top:5px}
 .extra-filters .toolbar label {flex:0 1 auto}
+
+/* Progressive Enhancement: <html class="no-js"> wird von report.js beim Laden auf "js" gesetzt. */
+.no-js .js-only {display:none!important}
+.js .no-js-only {display:none!important}
+.no-js .month,.no-js .category {cursor:default}
+.no-js .category:hover .category-title {text-decoration:none}
+.preview-note {color:var(--muted);background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:5px;padding:10px 12px;font-size:12px;margin:12px 0}
+.row-details > summary {font-weight:650;list-style:none}
+.row-details > summary::-webkit-details-marker {display:none}
+.row-details > summary::after {content:" +";color:var(--muted);font-weight:400}
+.row-details[open] > summary::after {content:" −"}
+.row-details .detail-content {margin-top:8px;border:1px solid var(--line);border-radius:5px}
+.row-details .detail-grid {grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}

@@ -914,9 +914,11 @@ weder vollständiges SQLite-Backup noch rechtlich revisionssicheres Archiv.
 
 ### euer report
 
-Erzeugt einen lokalen HTML-Prüfbericht mit Jahresübersicht, Monatsdiagramm,
+Erzeugt einen eigenständigen HTML-Prüfbericht mit Jahresübersicht, Monatsdiagramm,
 ELSTER-Werten, Prüfhinweisen und durchsuchbaren Buchungen. Die HTML-Datei
-enthält den für den Bericht gelesenen Datenstand und öffnet sich offline im Browser.
+enthält den für den Bericht gelesenen Datenstand als vorgerendertes statisches
+HTML (auch ohne JavaScript in Vorschauen lesbar) und wird beim Öffnen offline
+im Browser um Suche, Filter, Sortierung, Monatsdetails und UStVA-Zeiträume erweitert.
 
 **Syntax:** `euer report --year YEAR [--format html] [--output OUTPUT] [--company NAME] [--force]`
 
@@ -934,10 +936,20 @@ enthält den für den Bericht gelesenen Datenstand und öffnet sich offline im B
 **Beispiel:** `euer report --year 2026 --company "Beispielunternehmen"`
 
 Der Abschnitt **ELSTER-Werte** zeigt die für das Formularjahr hinterlegten
-EÜR-Zeilen und Kennzahlen. Wähle dort den Voranmeldungsmonat oder das Quartal
-für die UStVA-Werte. Die Jahresübersicht dient der Kontrolle. Die Beträge beruhen
+EÜR-Zeilen und Kennzahlen. Im Browser lassen sich dort Voranmeldungsmonat oder
+Quartal für die UStVA-Werte auswählen; ohne JavaScript wird die UStVA-Jahresübersicht
+statisch angezeigt. Die Jahresübersicht dient der Kontrolle. Die Beträge beruhen
 auf den erfassten Buchungen. Für einen aktualisierten Datenstand den Befehl
 erneut ausführen und ein neues Ziel wählen oder `--force` angeben.
+
+**Übergabe in Remote- oder Chat-Sitzungen:** Hat der Nutzer keinen direkten Zugriff
+auf das Dateisystem des Servers (z. B. über Telegram oder eine entfernte Sitzung),
+weise kurz auf die Sensibilität der enthaltenen Buchungs- und Umsatzdaten hin und
+sende die HTML-Datei bei Bestätigung bzw. ausdrücklichem Wunsch über den Dateiversand
+des Kanals. Gib dabei kurz mit, dass die Datei für volle Interaktivität heruntergeladen
+und im Browser geöffnet werden sollte und lokale Beleg-Links nur auf dem Host-System
+funktionieren. Ist kein Dateiversand möglich, bereite die Ergebnisse über `euer summary`
+und `euer vat-report` direkt im Chat auf.
 
 ### euer summary
 

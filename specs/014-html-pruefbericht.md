@@ -98,11 +98,17 @@ euer report --year 2026 --format html
 euer report --year 2026 --output exports/
 ```
 
-Die Ausgabe ist eine einzelne HTML-Datei mit eingebettetem CSS und, falls
-noetig, kleinem eingebettetem JavaScript fuer Filter und Sortierung.
+Die Ausgabe ist eine einzelne HTML-Datei mit eingebettetem CSS und
+eingebettetem JavaScript nach dem Prinzip **Progressive Enhancement**:
 
-Regeln:
-
+- Python rendert die komplette Seitenstruktur (Kopfzahlen, Monatsdiagramm,
+  Kategorien, UStVA-Jahresübersicht, Privatvorgänge, Anlage EÜR, Prüfpunkte und
+  vollständige Buchungsliste mit nativ aufklappbaren `<details>`) statisch vor.
+  Dadurch bleibt die Datei auch in Vorschauen ohne JavaScript (z. B. iOS Quick
+  Look oder Messenger-Dateivorschauen nach Versand in Remote-Sitzungen) lesbar.
+- `report.js` baut das Grundlayout nicht neu auf, sondern schaltet
+  `<html class="no-js">` auf `js` um und erweitert das vorhandene DOM im Browser
+  um Suche, Filter, Sortierung, Pagination, Monats-Popups und UStVA-Zeitraumwahl.
 - keine externen CDN-Abhaengigkeiten
 - keine Netzwerkzugriffe
 - keine Tracking- oder Cloud-Funktionen

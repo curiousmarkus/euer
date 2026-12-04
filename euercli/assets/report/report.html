@@ -1,5 +1,13 @@
 <!doctype html>
-<html lang="de">
+<!--
+  Architekturhinweis (Progressive Enhancement):
+  euercli/commands/report.py rendert die komplette Seitenstruktur vorab in ${body},
+  damit der Bericht auch ohne JavaScript (z. B. iOS Quick Look, Messenger-Vorschauen)
+  vollständig lesbar ist. euercli/assets/report/report.js schaltet <html class="no-js">
+  auf "js" um und aktiviert die interaktiven Funktionen (Filter, Suche, Sortierung,
+  Monats-Popups, UStVA-Zeitraumwahl) direkt auf dem vorhandenen DOM.
+-->
+<html lang="de" class="no-js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,8 +17,7 @@
 <style>${styles}</style>
 </head>
 <body>
-<div id="app"></div>
-<noscript>Aktiviere JavaScript in deinem Browser, um den lokalen Bericht anzuzeigen.</noscript>
+<div id="app">${body}</div>
 <script id="data" type="application/json">${payload}</script>
 <script>${script}</script>
 </body>

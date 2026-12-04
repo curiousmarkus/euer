@@ -1,11 +1,42 @@
 'use strict';
 
+/*
+ * Progressive Enhancement für den HTML-Prüfbericht
+ * ================================================
+ * Das gesamte Seitenlayout (Header, Hero, Monatsdiagramm, Kategorien, UStVA,
+ * Privatvorgänge, ELSTER-Anlage EÜR, Prüfpunkte, statische Buchungsliste und
+ * Footer) wird vorab von `euercli/commands/report.py` gerendert. Dadurch ist
+ * der Bericht auch ohne JavaScript (z. B. iOS Quick Look, Messenger-Vorschauen)
+ * vollständig lesbar.
+ *
+ * Dieses Skript erweitert ("hydriert") das vorhandene DOM:
+ * 1. Schaltet <html class="no-js"> auf "js" um (steuert .js-only / .no-js-only).
+ * 2. Aktiviert Hover-/Fokus-/Klick-Popups auf den vorgerenderten Monatsbalken.
+ * 3. Rendert die UStVA-Einzelzeiträume bei Auswahl in #elster-period.
+ * 4. Befüllt Filter/Sortierung und ersetzt #screen-rows (paginiert + Vollbreiten-
+ *    Detailzeilen) sowie #print-rows (ungepaginierter, gefilterter Druck).
+ *
+ * Synchron halten mit `euercli/commands/report.py`:
+ * - `types` / `rcLabels`  <-> ENTRY_TYPE_LABELS / RC_LABELS
+ * - `renderVatPeriod()`   <-> _render_vat_table()
+ * - `rowMarkup()`         <-> _render_static_booking_row()
+ * - Erwartete DOM-IDs:    #data, #month-popup, #elster-period, #elster-vat,
+ *                         #buchungen, #query, #month, #type, #status, #category,
+ *                         #account, #ledger, #rc, #sort, #matches, #reset,
+ *                         #screen-rows, #print-rows, #page-back, #page-label,
+ *                         #page-next
+ */
+
+document.documentElement.classList.remove('no-js');
+document.documentElement.classList.add('js');
+
 const D = JSON.parse(document.querySelector('#data').textContent);
 const monthNames = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
-const shortMonths = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+// Synchron halten mit ENTRY_TYPE_LABELS und RC_LABELS in euercli/commands/report.py.
 const types = { expense:'Ausgabe', income:'Einnahme', deposit:'Privateinlage', withdrawal:'Privatentnahme' };
+const rcLabels = { eu:'EU', third_country:'Drittland', unclassified:'Typ offen' };
 const val = new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'});
-const compact = new Intl.NumberFormat('de-DE',{notation:'compact',maximumFractionDigits:1});
+const wholeEuros = new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR',maximumFractionDigits:0});
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const money = amount => amount == null ? '—' : val.format(amount);
 const cent = amount => money(amount / 100);
@@ -16,7 +47,6 @@ const counts = Object.entries(flagged.reduce((map,row) => {
   row.warnings.forEach(warning => map[warning] = (map[warning] || 0) + 1);
   return map;
 }, Object.create(null))).sort((a,b) => b[1] - a[1]);
-const flaggedLabel = flagged.length + (flagged.length === 1 ? ' Buchung mit Hinweis' : ' Buchungen mit Hinweis');
 const pageSize = 14;
 const sorters = {
   newest:(a,b) => b.day.localeCompare(a.day) || b.id-a.id,
@@ -33,120 +63,12 @@ function fresh() {
   return {month:'',type:'',status:'',category:'',account:'',ledger:'',rc:'',query:'',sort:'newest',page:0};
 }
 
-function decoration() {
-  return '<header class="top wrap"><span class="site-brand"><img src="__EUER_LOGO__" alt="" width="32" height="32"><b>euer</b></span></header>';
-}
-
-function meta() {
-  return '<p class="header-meta">Januar–Dezember ' + D.year + ' · ' + esc(D.mode) + '</p>';
-}
-
-function summaryLabel() {
-  if (D.summary.partial) return 'Vorläufiges EÜR-Ergebnis';
-  return 'EÜR-Ergebnis';
-}
-
-function head(title, sub = '') {
-  return '<div class="headline"><div><h2>' + title + '</h2>' + (sub ? '<p>' + sub + '</p>' : '') + '</div></div>';
-}
-
-function substats(pairs) {
-  return '<div class="substats">' + pairs.map(([label, amount]) =>
-    '<div><span>' + esc(label) + '</span><strong>' + money(amount) + '</strong></div>').join('') + '</div>';
-}
-
-function columns() {
-  const heights = D.months.flatMap(m => [m.income, -m.expense]);
-  const max = Math.max(0, ...heights);
-  const min = Math.min(0, ...heights);
-  const desiredStep = Math.max(100, max-min)/4;
-  const magnitude = Math.pow(10, Math.floor(Math.log10(desiredStep)));
-  const step = [1,2,2.5,5,10].find(n => n*magnitude >= desiredStep)*magnitude;
-  const bottom = Math.floor(min/step)*step;
-  const top = Math.max(bottom+step, Math.ceil(max/step)*step);
-  const position = value => (top-value)/(top-bottom)*100;
-  const ticks = Array.from({length:Math.round((top-bottom)/step)+1},(_,i) => top-i*step);
-  const axis = ticks.map(n => '<span style="top:' + position(n) + '%">' + compact.format(n/100) + '</span>').join('');
-  const grid = ticks.map(n => '<i style="top:' + position(n) + '%"></i>').join('');
-  const bar = (value, css) => '<i class="' + css + '" style="top:' + position(Math.max(0,value)) +
-    '%;height:' + Math.abs(value)/(top-bottom)*100 + '%"></i>';
-  const labels = D.months.map((m,i) => {
-    const title = monthNames[i] + ' · Einnahmen ' + cent(m.income) + ' · Ausgaben ' + cent(-m.expense) + (m.count ? '' : ' · keine Buchungen');
-    return '<button type="button" class="month ' + (i+1 === D.monthNow ? 'is-current' : '') + '" data-chart-month="' + (i+1) +
-      '" aria-pressed="false" aria-label="' + esc(title) + '"><span class="bars" aria-hidden="true">' +
-      bar(m.income,'income') + bar(-m.expense,'expense') + '</span><span class="month-label">' + shortMonths[i] + '</span></button>';
-  }).join('');
-  return '<figure class="month-chart" aria-label="Erfasste Einnahmen und Ausgaben pro Monat in Euro"><div class="chart-scroll"><div class="columns"><div class="axis">' +
-    axis + '</div><div class="plot-area"><div class="gridlines">' + grid + '</div><div class="months">' +
-    labels + '</div></div></div></div><div class="month-popup" id="month-popup" hidden></div></figure>';
-}
-
-function categoryChart(kind, maxCount = 5) {
-  const sort = Object.entries(D.categories[kind]).sort((a,b) => Math.abs(b[1][0]) - Math.abs(a[1][0]));
-  const max = Math.max(1,...sort.map(item => Math.abs(item[1][0])));
-  const line = ([name,[amount,count]]) => '<button class="category" data-category="' + esc(name) +
-    '" data-kind="' + kind + '" title="' + esc(count + ' Buchungen') + '"><span class="category-title"><span>' +
-    esc(name) + '</span><strong>' + cent(kind === 'expense' ? -amount : amount) +
-    '</strong></span><span class="track" aria-hidden="true"><i class="' + kind + '" style="width:' +
-    100*Math.abs(amount)/max + '%"></i></span></button>';
-  return '<div class="category-list">' + sort.slice(0,maxCount).map(line).join('') +
-    (sort.length > maxCount ? '<details class="tax-details"><summary>Weitere Kategorien (' +
-    (sort.length-maxCount) + ')</summary>' + sort.slice(maxCount).map(line).join('') + '</details>' : '') + '</div>';
-}
-
-function categories() {
-  return '<section class="block" id="kategorien">' + head('Kategorien','Erfasste Beträge nach Kategorie') +
-    '<div class="amounts-grid"><div><h3>Ausgaben</h3>' + categoryChart('expense') +
-    '</div><div><h3>Einnahmen</h3>' + categoryChart('income') + '</div></div></section>';
-}
-
-function privateSummary() {
-  const p = D.private;
-  return '<h3>Privatvorgänge</h3><div class="ruled"><div>Privateinlagen <strong>' + money(p.deposits_total) +
-    '</strong></div><div><span>Davon privat bezahlte Ausgaben</span><strong>' + money(p.deposits_private_paid) +
-    '</strong></div><div>Privatentnahmen <strong>' + money(p.withdrawals_total) + '</strong></div></div>' +
-    '<p class="muted small" style="margin-top:8px"><button type="button" class="jump" data-kind="private">Privatvorgänge anzeigen</button></p>';
-}
-
-function compactVat() {
-  const vatResult = D.vat.find(row => row.id === '83');
-  const label = vatResult.amount < 0 ? 'Erstattung' : 'Zahllast';
-  return '<section class="block taxgrid" id="steuern"><div><h2>UStVA</h2>' +
-    '<p class="small muted">Jahresübersicht ' + D.year + '</p><div class="taxlead"><strong>' + money(Math.abs(vatResult.amount)) +
-    '</strong><span class="muted small">' + label + '</span></div>' +
-    (D.vatWarnings ? '<p class="small"><button class="jump" type="button" data-status="UStVA-Hinweis">Buchungen mit UStVA-Hinweis</button></p>' : '') +
-    '</div><div>' + privateSummary() + '</div></section>';
-}
-
-function elster() {
-  const fields = D.eurValues.map(row => '<tr><td>' + (row.line ?? '—') + '</td><td>' + (row.kz ?? '—') +
-    '</td><td>' + esc(row.name) + '</td><td class="money">' + money(row.amount) + '</td></tr>').join('');
-  const quarterOptions = [1,2,3,4].map(quarter => '<option value="q' + quarter + '">Quartal ' + quarter + '</option>').join('');
-  const monthOptions = monthNames.map((name,index) => '<option value="m' + (index+1) + '">' + name + '</option>').join('');
-  return '<section class="block" id="elster"><details class="elster-details"><summary><span><span class="elster-heading">ELSTER-Werte</span>' +
-    '<small>Anlage EÜR und Umsatzsteuer-Voranmeldung</small></span><i class="chevron" aria-hidden="true"></i></summary>' +
-    '<div class="elster-content"><section class="elster-section"><h3>Anlage EÜR ' + D.year + '</h3>' +
-    '<p class="small muted">Beträge aus den erfassten Buchungen. Geprüfte Formularzuordnungen sind mit Zeile und verfügbarer Kennzahl angegeben.</p>' +
-    (D.summary.partial ? '<p class="note">Bewirtungsprüfung offen. Die EÜR-Werte sind vorläufig.</p>' : '') +
-    '<div class="table-scroll"><table class="elster-table"><thead><tr><th>Zeile</th><th>KZ</th><th>Formularfeld</th>' +
-    '<th class="money">Betrag</th></tr></thead><tbody>' + (fields || '<tr><td colspan="4" class="muted">Keine erfassten Beträge.</td></tr>') +
-    '</tbody></table></div></section>' +
-    '<section class="elster-section"><div class="headline"><div><h3>Umsatzsteuer-Voranmeldung ' + D.year + '</h3>' +
-    '<p>Werte für den gewählten Anmeldezeitraum.</p></div><select id="elster-period" aria-label="Voranmeldungszeitraum">' +
-    '<option value="">Zeitraum auswählen</option><optgroup label="Quartale">' + quarterOptions +
-    '</optgroup><optgroup label="Monate">' + monthOptions + '</optgroup></select></div><div id="elster-vat" aria-live="polite"></div></section>' +
-    '<p class="small muted elster-sources">' +
-    (D.eurSource ? '<a href="' + esc(D.eurSource) + '" target="_blank" rel="noopener noreferrer">Amtlicher EÜR-Vordruck</a>' : '') +
-    (D.year === 2026 ? ' · <a href="https://www.elster.de/eportal/helpGlobal?themaGlobal=help_ustva_2026" target="_blank" rel="noopener noreferrer">ELSTER-Hilfe zur UStVA</a>' : '') +
-    '</p></div></details></section>';
-}
-
+// Tabellenstruktur synchron halten mit `_render_vat_table()` in euercli/commands/report.py.
 function renderVatPeriod() {
   const picker = document.querySelector('#elster-period');
   const output = document.querySelector('#elster-vat');
   const period = D.vatPeriods[picker.value];
   if (!period) { output.replaceChildren(); return; }
-  const wholeEuros = new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR',maximumFractionDigits:0});
   const body = period.lines.filter(line => line.id === '83' || line.amount || line.basis).map(line =>
     '<tr><td>' + esc(line.id) + '</td><td>' + esc(line.name) +
     '</td><td class="money">' + (line.basis == null ? '—' : wholeEuros.format(line.basis)) +
@@ -205,40 +127,7 @@ function installMonthPopover() {
   chart.querySelector('.chart-scroll').addEventListener('scroll',show,{passive:true});
 }
 
-function tableSection() {
-  return '<section class="block" id="buchungen" tabindex="-1">' + head('Buchungen') +
-    '<div class="toolbar"><label>Suche<input id="query" type="search" placeholder="Name, Beleg oder #57"></label>' +
-    '<label>Monat<select id="month"></select></label><label>Typ<select id="type"></select></label>' +
-    '<label>Prüfhinweis<select id="status"></select></label><label>Kategorie<select id="category"></select></label>' +
-    '<label>Sortieren<select id="sort"></select></label></div>' +
-    '<details class="extra-filters"><summary>Weitere Filter</summary><div class="toolbar">' +
-    '<label>Zahlungskonto<select id="account"></select></label><label>Buchungskonto<select id="ledger"></select></label>' +
-    '<label>Reverse Charge<select id="rc"></select></label></div></details>' +
-    '<div class="table-meta"><span id="matches" aria-live="polite"></span><button type="button" class="jump" id="reset">Filter zurücksetzen</button></div>' +
-    '<div class="table-scroll"><table class="bookings"><thead><tr><th>Datum / ID</th><th>Buchung</th><th>Kategorie</th><th>Prüfung</th><th class="money">Betrag</th>' +
-    '</tr></thead><tbody class="screen-list" id="screen-rows"></tbody><tbody class="print-list" id="print-rows"></tbody></table></div>' +
-    '<div class="pagination"><button type="button" id="page-back" aria-label="Vorherige Buchungsseite">←</button><span id="page-label" class="small"></span>' +
-    '<button type="button" id="page-next" aria-label="Nächste Buchungsseite">→</button></div></section>';
-}
-
-function footer() {
-  return '<footer>Erzeugt am ' + esc(D.made) + '</footer>';
-}
-
-function reportView() {
-  return '<div class="a">' + decoration() + '<header class="hero"><div class="wrap hero-grid"><div>' +
-    '<span class="kicker">Jahresüberblick</span><h1>EÜR ' + D.year + '</h1>' +
-    (D.company ? '<p class="company">' + esc(D.company) + '</p>' : '') + meta() + '</div><div class="accounting-result">' +
-    '<span class="small muted">' + summaryLabel() + '</span><strong>' + money(D.summary.result) +
-    '</strong>' + substats([['Einnahmen laut EÜR',D.summary.income],['Ausgaben laut EÜR',D.summary.expense]]) +
-    '</div></div></header><main class="wrap"><section class="block"><div class="headline"><div>' +
-    '<h2>Monatliche Buchungsbeträge</h2><p>Nach Wertstellungsdatum · EUR</p></div><div class="legend"><span><i class="income"></i>Einnahmen</span>' +
-    '<span><i class="expense"></i>Ausgaben</span></div></div>' + columns() + '</section>' + categories() + compactVat() + elster() +
-    '<section class="block"><h3>Offene Prüfpunkte</h3><p class="muted small">' + flaggedLabel + '</p>' +
-    (flagged.length ? '<button class="jump" data-status="open">Zur gefilterten Buchungsliste</button>' : '') + '</section>' +
-    tableSection() + footer() + '</main></div>';
-}
-
+// Spalten und Detail-Fakten synchron halten mit `_render_static_booking_row()` in euercli/commands/report.py.
 function rowMarkup(row, interactive) {
   const key = row.kind + ':' + row.id;
   const open = interactive && openRows.has(key);
@@ -260,7 +149,7 @@ function rowMarkup(row, interactive) {
     ['Zahlungskonto',esc(row.account || '—')], ['Buchungskonto',esc(row.ledger || '—')], ['EÜR-Zeile',esc(row.line ?? '—')],
     ['Umsatzsteuer',money(row.vatOut)], ['Vorsteuer',money(row.vatIn)],
     ['USt-Klassifikation',esc(row.vatCode ?? '—')], ['Steuersatz',row.vatRate == null ? '—' : row.vatRate + ' %'],
-    ['Reverse Charge',esc(({eu:'EU',third_country:'Drittland',unclassified:'Typ offen'})[row.rc] ?? '—')]
+    ['Reverse Charge',esc(rcLabels[row.rc] ?? '—')]
   ];
   return rowHtml + '<tr class="detail-row"><td colspan="5"><div class="detail-content"><div class="detail-grid">' +
     facts.map(([label,value]) => '<div><span>' + label + '</span>' + value + '</div>').join('') +
@@ -334,7 +223,6 @@ function goToRows() {
   target.scrollIntoView({block:'start'});
 }
 
-document.getElementById('app').innerHTML = reportView();
 installFilters();
 syncControls();
 installMonthPopover();

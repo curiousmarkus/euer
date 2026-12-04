@@ -127,7 +127,24 @@ und dürfen **nicht** über `add expense --vehicle-type custom` ersatzweise in
 
 Erzeuge für eine visuelle Jahresprüfung den [HTML-Prüfbericht](references/cli_reference.md#euer-report).
 Übergib den bestätigten Unternehmensnamen aus dem Mandanten-Dossier mit
-`--company` und gib nach erfolgreichem Lauf den lokalen Dateipfad zurück.
+`--company`.
+
+Wähle die Übergabe passend zur Sitzungsumgebung:
+- **Lokale Sitzung (Nutzer arbeitet auf demselben Gerät):** Gib nach erfolgreichem
+  Lauf den erzeugten lokalen Dateipfad zurück.
+- **Remote- oder Chat-Sitzung (z. B. Telegram, Messenger, entfernter Server):**
+  Ein lokaler Server-Pfad hilft dem Nutzer allein nicht. Weise kurz darauf hin,
+  dass der Bericht vollständige Buchungs- und Umsatzdaten enthält, und sende die
+  erzeugte HTML-Datei nach Bestätigung (oder bei ausdrücklichem Wunsch) direkt
+  über den verfügbaren Dateiversand des Kanals. Nutzt der Nutzer einen eigenen
+  Sync- oder Export-Ordner, lege sie dort ab. Ist kein Dateiversand verfügbar,
+  bereite eine kompakte Textzusammenfassung aus `euer summary` und
+  `euer vat-report` direkt im Chat auf.
+- **Hinweis bei HTML-Versand:** Erwähne kurz, dass der Bericht auch in statischen
+  Vorschauen ohne JavaScript lesbar ist, für Suche, Filter, Sortierung,
+  Monatsdetails und UStVA-Zeiträume jedoch heruntergeladen und im **Browser**
+  geöffnet werden sollte – und dass lokale Beleg-Links nur auf dem Host-System
+  funktionieren.
 
 Für getrennt aufbewahrte Exportläufe nutze `euer export --year YYYY --versioned`
 und prüfe anschließend den ausgegebenen Ordner mit `euer export --verify PFAD`.
